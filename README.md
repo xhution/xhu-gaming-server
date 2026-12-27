@@ -35,6 +35,9 @@ Logga in på servern med **Alt+F2**. Användaren är `xhu` och det tillfälliga 
 - Speldatorn hittar servern på tre sätt: mDNS, namnet `xhu-server.local` och, om inget annat fungerar, en snabb sökning i hemnätverket (ungefär 1 sekund).
 - Bakgrundstjänsten `xhu-server-link` på speldatorn skickar ett hjärtslag var 10:e sekund. Du får ett besked om servern inte svarar på 90 sekunder och när den är tillbaka.
 - När en ny server dyker upp i nätverket frågar xhu OS själv om du vill para ihop.
+- **Krypterat:** xhu gaming OS pratar med servern via TLS (port 8443) och kommer ihåg serverns fingeravtryck från parningen. Svarar en annan dator på adressen skickas ingenting dit.
+- **Besked i realtid:** "Servern har startat", "Disken börjar bli full", "Servern är varm" och "Ny enhet parad" dyker upp direkt på speldatorn.
+- **Filer som i Dolphin:** efter parningen finns **xhu Server** i Dolphins sidopanel – utan lösenord. Speldatorn får en egen nyckel som bara ger tillgång till `Filer` (SFTP, inget skal). Högerklicka på en fil → **Skicka till xhu Server** så hamnar den i `Filer/Inkommande`.
 - Servern vet vilka datorer som är igång (● på skärmen) och sparar deras nätverkskort, så att den senare kan väcka speldatorn.
 
 - `xhu-serverd` – webbsida och API på port 8484. Koden byts var 10:e minut och efter varje parning. Fem fel i rad från samma enhet låser parningen i 10 minuter.

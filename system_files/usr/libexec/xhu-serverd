@@ -8,10 +8,17 @@ Webbsida och API på port 8484 i hemnätverket:
   GET  /api/status       CPU, minne, diskar, temperatur, grafikkort, enheter (kräver token)
   POST /api/unpair       {"id": "..."} tar bort en parad enhet (kräver token)
   POST /api/hello        hjärtslag från xhu gaming OS: namn, MAC-adresser, IP (kräver token)
+  GET  /api/events?after=N   väntar (upp till 25 s) på nya händelser – besked i realtid (kräver token)
+  POST /api/notify       skicka ett besked till alla andra parade enheter (kräver token)
+
+Port 8484 = vanlig HTTP (webbsidan i mobilen). Port 8443 = krypterat (TLS) för xhu gaming OS,
+som kommer ihåg serverns certifikat (fingeravtryck) från parningen och vägrar prata med någon annan.
+Vid parning kan enheten skicka en SSH-nyckel: då får den komma åt serverns filer (SFTP) utan lösenord.
 
 Parningskoden (6 siffror) visas på serverns skärm och byts var 10:e minut och efter varje lyckad parning.
 Fel kod för ofta låser parningen en stund. Tokens sparas bara som SHA-256-hash.
 """
+import collections
 import hashlib
 import hmac
 import json
@@ -21,13 +28,17 @@ import re
 import secrets
 import shutil
 import socket
+import ssl
 import subprocess
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 PORT = int(os.environ.get("XHU_SERVER_PORT", "8484"))
+TLS_PORT = int(os.environ.get("XHU_SERVER_TLS_PORT", "8443"))
+SSH_PORT = int(os.environ.get("XHU_SERVER_SSH_PORT", "22"))
+SFTP_KEYS = os.environ.get("XHU_SERVER_SFTP_KEYS", "/var/lib/xhu-sftp/authorized_keys")
 STATE = os.environ.get("XHU_SERVER_STATE", "/var/lib/xhu-server")
 RUN = os.environ.get("XHU_SERVER_RUN", "/run/xhu-server")
 WEB = os.environ.get("XHU_SERVER_WEB", "/usr/share/xhu-server/web")
@@ -41,6 +52,27 @@ code = {"value": "", "until": 0}
 fails = {}           # ip -> [tidpunkter för fel kod]
 locked_until = [0.0]
 cpu_prev = [None]
+events = collections.deque(maxlen=200)
+event_seq = [0]
+event_cv = threading.Condition()
+
+
+def add_event(kind, title, body="", source=None):
+    with event_cv:
+        event_seq[0] += 1
+        events.append({"id": event_seq[0], "time": int(time.time()), "kind": kind, "title": title,
+                       "body": body, "source": source})
+        event_cv.notify_all()
+
+
+def wait_events(after, timeout=25.0):
+    end = time.time() + timeout
+    with event_cv:
+        while True:
+            new = [e for e in events if e["id"] > after]
+            if new or time.time() >= end:
+                return new, event_seq[0]
+            event_cv.wait(max(0.1, end - time.time()))
 
 
 def now():
@@ -105,6 +137,63 @@ def server_id():
     v = secrets.token_hex(8)
     write_private(p, v)
     return v
+
+
+def tls_paths():
+    d = os.path.join(STATE, "tls")
+    return os.path.join(d, "cert.pem"), os.path.join(d, "key.pem")
+
+
+def ensure_tls():
+    cert, key = tls_paths()
+    if os.path.exists(cert) and os.path.exists(key):
+        return True
+    os.makedirs(os.path.dirname(cert), mode=0o700, exist_ok=True)
+    r = subprocess.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1",
+                        "-nodes", "-days", "3650", "-subj", "/CN=xhu-gaming-server", "-keyout", key, "-out", cert],
+                       capture_output=True)
+    if r.returncode == 0:
+        os.chmod(key, 0o600)
+    return r.returncode == 0
+
+
+def tls_fingerprint():
+    cert, _ = tls_paths()
+    try:
+        pem = open(cert, encoding="ascii").read()
+        return hashlib.sha256(ssl.PEM_cert_to_DER_cert(pem)).hexdigest()
+    except (OSError, ValueError):
+        return None
+
+
+def write_sftp_keys():
+    """En rad per parad enhet som skickat en SSH-nyckel. Bara filåtkomst (internal-sftp) – inget skal."""
+    lines = []
+    for d in load_devices():
+        k = d.get("ssh_key")
+        if k:
+            lines.append(f'restrict {k} xhu-{d["id"]}')
+    try:
+        os.makedirs(os.path.dirname(SFTP_KEYS), exist_ok=True)
+        tmp = SFTP_KEYS + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write("\n".join(lines) + ("\n" if lines else ""))
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, SFTP_KEYS)
+    except OSError:
+        pass
+
+
+def ssh_host_key():
+    p = os.environ.get("XHU_SERVER_HOSTKEY", "/etc/ssh/ssh_host_ed25519_key.pub")
+    try:
+        parts = open(p, encoding="ascii").read().split()
+        return f"{parts[0]} {parts[1]}" if len(parts) >= 2 else None
+    except OSError:
+        return None
+
+
+SSH_KEY_RE = re.compile(r"^(ssh-ed25519|ecdsa-sha2-nistp256) [A-Za-z0-9+/=]{40,600}$")
 
 
 def server_name():
@@ -289,7 +378,8 @@ class H(BaseHTTPRequestHandler):
         path = self.path.split("?", 1)[0]
         if path == "/api/info":
             return self.send(200, {"name": server_name(), "version": VERSION, "kind": "xhu-gaming-server",
-                                   "id": server_id(), "paired": bool(load_devices())})
+                                   "id": server_id(), "paired": bool(load_devices()),
+                                   "tls_port": TLS_PORT, "fp": tls_fingerprint(), "sftp_user": "xhudata"})
         if path == "/api/status":
             d = find_device(self.token())
             if not d:
@@ -301,6 +391,15 @@ class H(BaseHTTPRequestHandler):
                         x["seen"] = int(now())
                 save_devices(devs)
             return self.send(200, status())
+        if path == "/api/events":
+            if not find_device(self.token()):
+                return self.send(401, {"error": "inte parad"})
+            m = re.search(r"after=(-?\d+)", self.path)
+            after = int(m.group(1)) if m else -1
+            if after < 0:      # första gången: bara var vi är, inga gamla besked
+                return self.send(200, {"events": [], "last": event_seq[0]})
+            new, last = wait_events(after)
+            return self.send(200, {"events": new, "last": last})
         if path.startswith("/api/"):
             return self.send(404, {"error": "finns inte"})
         return self.static(path.lstrip("/"))
@@ -332,10 +431,17 @@ class H(BaseHTTPRequestHandler):
                 name = re.sub(r"[^\w .\-åäöÅÄÖ]", "", str(data.get("device", "Enhet")))[:40] or "Enhet"
                 devs = load_devices()
                 dev = {"id": secrets.token_hex(6), "name": name, "hash": token_hash(tok), "paired": int(t), "seen": int(t)}
+                key = str(data.get("ssh_key", "")).strip()
+                if SSH_KEY_RE.match(key):
+                    dev["ssh_key"] = key
                 devs.append(dev)
                 save_devices(devs)
+                write_sftp_keys()
                 new_code()   # en kod går bara att använda en gång
-            return self.send(200, {"token": tok, "id": dev["id"], "name": server_name(), "server_id": server_id()})
+            add_event("pair", "Ny enhet parad", f"{name} är nu kopplad till servern.")
+            return self.send(200, {"token": tok, "id": dev["id"], "name": server_name(), "server_id": server_id(),
+                                   "fp": tls_fingerprint(), "tls_port": TLS_PORT, "sftp_user": "xhudata",
+                                   "ssh_host_key": ssh_host_key(), "ssh_port": SSH_PORT})
         if path == "/api/hello":
             d = find_device(self.token())
             if not d:
@@ -364,6 +470,16 @@ class H(BaseHTTPRequestHandler):
             with lock:
                 devs = [x for x in load_devices() if x.get("id") != target]
                 save_devices(devs)
+                write_sftp_keys()
+            return self.send(200, {"ok": True})
+        if path == "/api/notify":
+            d = find_device(self.token())
+            if not d:
+                return self.send(401, {"error": "inte parad"})
+            title = str(data.get("title", ""))[:80].strip()
+            if not title:
+                return self.send(400, {"error": "titel saknas"})
+            add_event("notify", title, str(data.get("body", ""))[:300], source=d["id"])
             return self.send(200, {"ok": True})
         return self.send(404, {"error": "finns inte"})
 
@@ -375,6 +491,36 @@ def code_loop():
         time.sleep(5)
 
 
+def monitor():
+    """Håller koll och skickar besked: full disk, varm processor, enheter som kommer och går."""
+    warned = {}
+    online = {}
+    while True:
+        try:
+            for d in disks():
+                pct = 100 * d["used"] / d["total"] if d["total"] else 0
+                key = "disk" + d["mount"]
+                if pct >= 90 and not warned.get(key):
+                    warned[key] = True
+                    add_event("warn", "Disken börjar bli full", f"{d['mount']}: {d['free'] // 2**30} GB ledigt.")
+                elif pct < 85:
+                    warned[key] = False
+            t = temps()
+            if t and t >= 90 and not warned.get("temp"):
+                warned["temp"] = True
+                add_event("warn", "Servern är varm", f"Processorn är {t} °C. Kolla fläktarna.")
+            elif t and t < 80:
+                warned["temp"] = False
+            for d in load_devices():
+                now_on = time.time() - d.get("seen", 0) < 40
+                if d["id"] in online and online[d["id"]] != now_on:
+                    add_event("device", f"{d.get('name')} är {'ansluten' if now_on else 'borta'}", "", source=d["id"])
+                online[d["id"]] = now_on
+        except Exception:  # noqa: BLE001
+            pass
+        time.sleep(15)
+
+
 def main():
     os.makedirs(STATE, exist_ok=True)
     os.chmod(STATE, 0o700)
@@ -383,6 +529,28 @@ def main():
         new_code()
     threading.Thread(target=code_loop, daemon=True).start()
     cpu_percent()
+    write_sftp_keys()
+    if ensure_tls():
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+        ctx.load_cert_chain(*tls_paths())
+        class TLSServer(ThreadingHTTPServer):
+            daemon_threads = True
+
+            def finish_request(self, request, client_address):
+                # handskakningen görs i anslutningens egen tråd, så en långsam klient stoppar ingen annan
+                request.settimeout(40)
+                try:
+                    request = ctx.wrap_socket(request, server_side=True)
+                except (ssl.SSLError, OSError):
+                    return
+                super().finish_request(request, client_address)
+
+        tsrv = TLSServer(("", TLS_PORT), H)
+        threading.Thread(target=tsrv.serve_forever, daemon=True).start()
+        print(f"krypterat (TLS) på port {TLS_PORT}, fingeravtryck {tls_fingerprint()}", flush=True)
+    threading.Thread(target=monitor, daemon=True).start()
+    add_event("boot", "Servern har startat", f"{server_name()} är igång.")
     srv = ThreadingHTTPServer(("", PORT), H)
     srv.daemon_threads = True
     print(f"xhu-serverd {VERSION} lyssnar på port {PORT}", flush=True)
