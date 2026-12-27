@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="sv">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="kiosk.css">
+<title>xhu gaming server</title>
+</head>
+<body>
+<div id="app">
+  <aside>
+    <img src="logo.png" alt="" class="logo">
+    <div class="lbl">XHU</div>
+    <h1>Gaming Server</h1>
+    <div id="name" class="name">–</div>
+    <div class="block">
+      <div class="lbl">WEBBSIDA</div>
+      <div id="addr" class="addr">–</div>
+      <div id="host" class="muted"></div>
+    </div>
+    <div class="block">
+      <div class="lbl">PARNINGSKOD</div>
+      <div id="code" class="code">––– –––</div>
+      <div class="ring"><i id="codebar"></i></div>
+      <div class="muted">Skriv koden i <b>xhu Portal → xhu Server</b> på speldatorn, eller på webbsidan i mobilen.</div>
+    </div>
+    <div class="foot"><span id="clock">--:--</span><span id="date" class="muted"></span></div>
+  </aside>
+  <main>
+    <div class="grid">
+      <section class="card"><div class="lbl">PROCESSOR</div><div class="big" id="cpu">–</div><div class="bar"><i id="cpub"></i></div><div class="muted" id="cpus"></div></section>
+      <section class="card"><div class="lbl">TEMPERATUR</div><div class="big" id="temp">–</div><div class="bar"><i id="tempb"></i></div><div class="muted" id="temps"></div></section>
+      <section class="card"><div class="lbl">MINNE</div><div class="big" id="mem">–</div><div class="bar"><i id="memb"></i></div><div class="muted" id="mems"></div></section>
+      <section class="card"><div class="lbl">DISK</div><div class="big" id="disk">–</div><div class="bar"><i id="diskb"></i></div><div class="muted" id="disks"></div></section>
+      <section class="card" id="gpucard" hidden><div class="lbl">GRAFIKKORT</div><div class="big" id="gpu">–</div><div class="bar"><i id="gpub"></i></div><div class="muted" id="gpus"></div></section>
+      <section class="card"><div class="lbl">IGÅNG</div><div class="big" id="up">–</div><div class="muted" id="bat"></div></section>
+    </div>
+    <div class="row2">
+      <section class="card"><div class="lbl">ENHETER</div><div id="devs"></div></section>
+      <section class="card"><div class="lbl">SENASTE</div><div id="events"></div></section>
+    </div>
+  </main>
+</div>
+<div id="dim"></div>
+<script src="kiosk.js"></script>
+</body>
+</html>

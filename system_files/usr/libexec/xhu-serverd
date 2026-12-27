@@ -359,7 +359,8 @@ class H(BaseHTTPRequestHandler):
     def static(self, rel):
         safe = {"": "index.html", "index.html": "index.html", "app.js": "app.js", "style.css": "style.css",
                 "logo.png": "logo.png", "Inter-Regular.otf": "Inter-Regular.otf", "Inter-Bold.otf": "Inter-Bold.otf",
-                "Inter-Black.otf": "Inter-Black.otf", "manifest.json": "manifest.json"}
+                "Inter-Black.otf": "Inter-Black.otf", "manifest.json": "manifest.json",
+                "kiosk": "kiosk.html", "kiosk.js": "kiosk.js", "kiosk.css": "kiosk.css"}
         name = safe.get(rel)
         if not name:
             return self.send(404, {"error": "finns inte"})
@@ -391,6 +392,19 @@ class H(BaseHTTPRequestHandler):
                         x["seen"] = int(now())
                 save_devices(devs)
             return self.send(200, status())
+        if path == "/api/kiosk":
+            # bara för serverns egen skärm (samma dator) – visar koden som ändå står på skärmen
+            if self.client_address[0] not in ("127.0.0.1", "::1"):
+                return self.send(403, {"error": "bara på servern själv"})
+            with lock:
+                c = current_code()
+                left = int(code["until"] - now())
+            st = status()
+            st["code"] = c
+            st["code_left"] = left
+            st["events"] = list(events)[-6:]
+            st["hostname"] = socket.gethostname()
+            return self.send(200, st)
         if path == "/api/events":
             if not find_device(self.token()):
                 return self.send(401, {"error": "inte parad"})

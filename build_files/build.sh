@@ -3,14 +3,17 @@ set -euxo pipefail
 
 # Det servern behöver: hitta varandra i nätverket (mDNS), brandvägg, temperaturer och diskhälsa
 dnf5 install -y avahi nss-mdns firewalld lm_sensors smartmontools python3 hostname htop tmux \
-  wol ethtool nano rsync openssh-server openssl
+  wol ethtool nano rsync openssh-server openssl curl
+
+# den grafiska skärmen: cage (helskärm, inget skrivbord) + cog (en liten webbläsare)
+for p in cage cog mesa-dri-drivers google-noto-sans-fonts; do dnf5 install -y "$p" || echo "VARNING: $p saknas – textskärmen används om skärmen inte kan starta"; done
 
 chmod 0755 /usr/libexec/xhu-serverd /usr/libexec/xhu-console
 
 # brandväggen: bara det som behövs i hemnätverket
 firewall-offline-cmd --add-service=xhu-server --add-service=mdns --add-service=ssh
 
-systemctl enable sshd.service avahi-daemon.service firewalld.service xhu-serverd.service xhu-console.service xhu-firstboot.service
+systemctl enable sshd.service avahi-daemon.service firewalld.service xhu-serverd.service xhu-kiosk.service xhu-firstboot.service
 systemctl enable bootc-fetch-apply-updates.timer || true
 systemctl mask sleep.target suspend.target hibernate.target hybrid-sleep.target
 

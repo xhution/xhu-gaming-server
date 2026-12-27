@@ -13,5 +13,5 @@ TTYVHangup=yes
 Restart=always
 RestartSec=2
 
-[Install]
-WantedBy=multi-user.target
+# Startas av xhu-kiosk.service om den grafiska skärmen inte fungerar.
+# Byt till text för gott:  sudo systemctl disable --now xhu-kiosk && sudo systemctl start xhu-console

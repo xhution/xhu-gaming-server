@@ -1,0 +1,30 @@
+[Unit]
+Description=xhu gaming server – grafisk skärm (helskärm i xhu-stil)
+After=xhu-serverd.service systemd-user-sessions.service plymouth-quit-wait.service
+Wants=xhu-serverd.service
+Conflicts=getty@tty1.service xhu-console.service
+# går den inte att starta (t.ex. ett grafikkort utan stöd) visas textskärmen i stället
+OnFailure=xhu-console.service
+StartLimitIntervalSec=120
+StartLimitBurst=3
+
+[Service]
+User=xhukiosk
+PAMName=login
+TTYPath=/dev/tty1
+TTYReset=yes
+TTYVHangup=yes
+TTYVTDisallocate=yes
+StandardInput=tty-fail
+StandardOutput=journal
+StandardError=journal
+UtmpIdentifier=tty1
+UtmpMode=user
+Environment=XDG_SESSION_TYPE=wayland WLR_LIBINPUT_NO_DEVICES=1 COG_PLATFORM_WL_VIEW_FULLSCREEN=1
+ExecStartPre=/usr/bin/bash -c 'for i in $(seq 1 30); do curl -sf -o /dev/null http://127.0.0.1:8484/api/info && exit 0; sleep 1; done; exit 0'
+ExecStart=/usr/bin/cage -d -s -- /usr/bin/cog --platform=wl http://127.0.0.1:8484/kiosk
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

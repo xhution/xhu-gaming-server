@@ -41,7 +41,8 @@ Logga in på servern med **Alt+F2**. Användaren är `xhu` och det tillfälliga 
 - Servern vet vilka datorer som är igång (● på skärmen) och sparar deras nätverkskort, så att den senare kan väcka speldatorn.
 
 - `xhu-serverd` – webbsida och API på port 8484. Koden byts var 10:e minut och efter varje parning. Fem fel i rad från samma enhet låser parningen i 10 minuter.
-- `xhu-console` – serverns skärm (tty1) med adress, kod och status. Inloggning på **Alt+F2**.
+- `xhu-kiosk` – serverns egen skärm i helskärm och xhu-stil: adress, parningskod, processor, temperatur, minne, disk, grafikkort, vilka enheter som är anslutna och de senaste beskeden. Skärmen dämpas efter 10 minuter utan nytt och vaknar av ett besked eller en knapptryckning. Ingen inloggning behövs.
+- `xhu-console` – textskärmen, som används om den grafiska inte kan starta. Inloggning på **Alt+F2**.
 - Servern syns i nätverket som `xhu-server.local` och annonserar `_xhu-server._tcp` (mDNS).
 - Locket kan stängas – servern somnar aldrig. Strömknappen stänger av den säkert.
 - Uppdaterar sig själv varje natt (`bootc`).
