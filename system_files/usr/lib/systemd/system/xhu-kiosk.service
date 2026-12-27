@@ -20,9 +20,10 @@ StandardOutput=journal
 StandardError=journal
 UtmpIdentifier=tty1
 UtmpMode=user
-Environment=XDG_SESSION_TYPE=wayland WLR_LIBINPUT_NO_DEVICES=1 COG_PLATFORM_WL_VIEW_FULLSCREEN=1
+Environment=XDG_SESSION_TYPE=wayland WLR_LIBINPUT_NO_DEVICES=1 MOZ_ENABLE_WAYLAND=1 HOME=/var/lib/xhukiosk
 ExecStartPre=/usr/bin/bash -c 'for i in $(seq 1 30); do curl -sf -o /dev/null http://127.0.0.1:8484/api/info && exit 0; sleep 1; done; exit 0'
-ExecStart=/usr/bin/cage -d -s -- /usr/bin/cog --platform=wl http://127.0.0.1:8484/kiosk
+ExecStartPre=/usr/bin/mkdir -p /var/lib/xhukiosk/firefox
+ExecStart=/usr/bin/cage -d -s -- /usr/bin/firefox --kiosk --no-remote --profile /var/lib/xhukiosk/firefox http://127.0.0.1:8484/kiosk
 Restart=on-failure
 RestartSec=5
 

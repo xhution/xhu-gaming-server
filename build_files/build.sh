@@ -6,7 +6,7 @@ dnf5 install -y avahi nss-mdns firewalld lm_sensors smartmontools python3 hostna
   wol ethtool nano rsync openssh-server openssl curl
 
 # den grafiska skärmen: cage (helskärm, inget skrivbord) + cog (en liten webbläsare)
-for p in cage cog mesa-dri-drivers google-noto-sans-fonts; do dnf5 install -y "$p" || echo "VARNING: $p saknas – textskärmen används om skärmen inte kan starta"; done
+for p in cage firefox mesa-dri-drivers google-noto-sans-fonts; do dnf5 install -y "$p" || echo "VARNING: $p saknas – textskärmen används om skärmen inte kan starta"; done
 
 chmod 0755 /usr/libexec/xhu-serverd /usr/libexec/xhu-console
 
