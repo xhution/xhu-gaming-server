@@ -1,6 +1,6 @@
 [Unit]
 Description=xhu app: xhu AI (Ollama)
-After=network-online.target
+After=network.target
 
 [Container]
 ContainerName=xhu-app-ai-ollama

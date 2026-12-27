@@ -1,6 +1,6 @@
 [Unit]
 Description=xhu app: ditt CS2 Manager
-After=network-online.target
+After=network.target
 
 [Container]
 ContainerName=xhu-app-cs2m

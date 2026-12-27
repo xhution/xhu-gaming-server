@@ -1,6 +1,6 @@
 [Unit]
 Description=xhu app: Mediaserver (Jellyfin)
-After=network-online.target
+After=network.target
 
 [Container]
 ContainerName=xhu-app-media

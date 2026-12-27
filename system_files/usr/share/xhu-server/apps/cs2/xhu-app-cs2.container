@@ -1,6 +1,6 @@
 [Unit]
 Description=xhu app: CS2-server
-After=network-online.target
+After=network.target
 
 [Container]
 ContainerName=xhu-app-cs2
