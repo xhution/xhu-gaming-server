@@ -1,0 +1,75 @@
+#!/usr/bin/bash
+# Installeraren på USB-minnet. Raderar inget förrän rätt ord är skrivet.
+set -uo pipefail
+lime=$'\e[1;92m' vit=$'\e[1;97m' rod=$'\e[1;91m' slut=$'\e[0m'
+
+rubrik() { printf '\e[2J\e[H\n  %sXG%s  %sxhu gaming server%s\n\n' "$lime" "$slut" "$vit" "$slut"; }
+fel() {
+  printf '\n  %s%s%s\n  Tryck Enter för att börja om. ' "$rod" "$1" "$slut"
+  read -r _
+  exit 1 # systemd startar installeraren igen
+}
+
+loadkeys sv-latin1 2>/dev/null
+dmesg -n 1
+rubrik
+echo "  Kontrollerar nätverket ..."
+hittad=
+for _ in {1..12}; do
+  skopeo inspect --raw "docker://$IMAGE" >/dev/null 2>&1 && { hittad=1; break; }
+  sleep 5
+done
+[[ $hittad ]] || fel "Kan inte hämta systemet. Sitter nätverkskabeln i? Inget har ändrats på datorn."
+
+# Alla diskar utom USB-minnet som installeraren startade från.
+etikett=$(sed -n 's/.*coreos.liveiso=\([^ ]*\).*/\1/p' /proc/cmdline)
+start=$(blkid -L "$etikett")
+usb=$(lsblk -npo PKNAME "$start" 2>/dev/null | head -1)
+usb=${usb:-$start} # utan partitioner är det själva disken
+mapfile -t diskar < <(lsblk -dbnpo NAME,TYPE,SIZE,RO | awk -v usb="$usb" '$2=="disk" && $1!=usb && $1!~/zram/ && $4==0 && $3>=16e9 {print $1}')
+((${#diskar[@]})) || fel "Hittar ingen disk på minst 16 GB. Ställ SATA på AHCI i BIOS."
+
+rubrik
+echo "  Vilken disk ska servern ligga på?"
+echo
+for i in "${!diskar[@]}"; do
+  printf '  %s%d%s  %s\n' "$lime" $((i + 1)) "$slut" "$(lsblk -dno SIZE,MODEL,TRAN "${diskar[i]}" | xargs)"
+  innehall=$(lsblk -nro FSTYPE,LABEL "${diskar[i]}" | awk 'NF {printf "%s%s", s, $0; s=", "}')
+  printf '     Innehåll nu: %b\n\n' "${innehall:-tom}"
+done
+read -rp "  Skriv numret: " nr
+[[ $nr =~ ^[0-9]+$ ]] && ((nr >= 1 && nr <= ${#diskar[@]})) || fel "Det numret finns inte."
+disk=${diskar[nr - 1]}
+
+echo
+echo "  Välj ett lösenord för användaren core, om du vill kunna logga in på"
+echo "  serverns egen skärm. Lämna tomt för att hoppa över det."
+read -rsp "  Lösenord: " losen; echo
+if [[ $losen ]]; then
+  read -rsp "  En gång till: " igen; echo
+  [[ $losen == "$igen" ]] || fel "Lösenorden är inte lika."
+fi
+
+echo
+printf '  %sAllt på %s raderas.%s\n' "$rod" "$(lsblk -dno SIZE,MODEL "$disk" | xargs)" "$slut"
+read -rp "  Skriv RADERA för att fortsätta: " svar
+[[ $svar == RADERA ]] || fel "Avbrutet. Inget har ändrats på datorn."
+
+umask 077
+if [[ $losen ]]; then
+  kryptat=$(openssl passwd -6 -stdin <<<"$losen") || fel "Kunde inte spara lösenordet."
+  jq --arg h "$kryptat" '(.passwd.users[] | select(.name == "core")).passwordHash = $h' /etc/xhu/server.ign >/run/server.ign
+else
+  cp /etc/xhu/server.ign /run/server.ign
+fi
+
+echo
+coreos-installer install "$disk" --ignition-file /run/server.ign || fel "Installationen misslyckades."
+
+rubrik
+echo "  Klart. Tryck Enter och dra ut USB-minnet när skärmen blir svart."
+echo
+echo "  Datorn startar om några gånger och hämtar systemet. Det tar en stund."
+echo "  När en sexsiffrig kod syns här är servern redo."
+read -r _
+systemctl reboot

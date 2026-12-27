@@ -1,0 +1,5 @@
+*.iso
+*.ign
+/bilder/
+/ut/
+/server/server

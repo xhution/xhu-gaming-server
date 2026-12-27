@@ -1,0 +1,24 @@
+#!/usr/bin/bash
+# Hämtar en ny version varje natt och startar om om det kom någon.
+# En version som redan har misslyckats (se xhu-halsa) hoppas över.
+set -euo pipefail
+mapp=/var/lib/xhu-update
+
+status() {
+  jq -n --arg text "$1" '{text: $text, tid: (now | todate)}' >"$mapp/ny"
+  chmod 644 "$mapp/ny"
+  mv "$mapp/ny" "$mapp/status.json"
+}
+trap 'status "Misslyckades"' ERR
+
+bootc upgrade
+ny=$(bootc status --json | jq -r '.status.staged.image.imageDigest // empty')
+if [[ -z $ny ]]; then
+  status "Senaste versionen"
+elif grep -qxF "$ny" "$mapp/trasiga" 2>/dev/null; then
+  rpm-ostree cleanup -p
+  status "Väntar på en fungerande version"
+else
+  status "Ny version installerad"
+  systemctl reboot
+fi

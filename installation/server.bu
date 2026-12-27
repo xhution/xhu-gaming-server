@@ -1,0 +1,53 @@
+# Första starten: Fedora CoreOS byter till xhu gaming server och startar om.
+variant: fcos
+version: 1.5.0
+kernel_arguments:
+  should_exist:
+    - rd.driver.blacklist=nouveau,nova_core
+    - modprobe.blacklist=nouveau,nova_core
+    - nvidia-drm.modeset=1
+    - consoleblank=600
+passwd:
+  users:
+    - name: core
+systemd:
+  units:
+    - name: zincati.service
+      mask: true
+    - name: xhu-byt.service
+      enabled: true
+      contents: |
+        [Unit]
+        Description=Byt till xhu gaming server
+        ConditionPathExists=!/etc/xhu-bytt
+        Wants=network-online.target
+        After=network-online.target
+        StartLimitIntervalSec=0
+
+        [Service]
+        Type=oneshot
+        ExecStart=/usr/bin/bootc switch @IMAGE@
+        ExecStart=/usr/bin/touch /etc/xhu-bytt
+        ExecStart=/usr/bin/systemctl reboot
+        Restart=on-failure
+        RestartSec=30
+        StandardOutput=journal+console
+
+        [Install]
+        WantedBy=multi-user.target
+storage:
+  files:
+    - path: /etc/hostname
+      mode: 0644
+      overwrite: true
+      contents:
+        inline: xhu-server
+    - path: /etc/vconsole.conf
+      mode: 0644
+      overwrite: true
+      contents:
+        inline: KEYMAP=sv-latin1
+  links:
+    - path: /etc/localtime
+      overwrite: true
+      target: ../usr/share/zoneinfo/Europe/Stockholm

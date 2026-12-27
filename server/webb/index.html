@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="sv">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#000000">
+<title>xhu gaming server</title>
+<link rel="icon" href="logo.svg">
+<link rel="stylesheet" href="stil.css">
+</head>
+<body>
+<header>
+  <img src="logo.svg" alt="" width="40" height="40">
+  <h1 id="namn">xhu gaming server</h1>
+</header>
+<p id="avbrott" role="status" hidden>Ingen kontakt med servern. Försöker igen.</p>
+
+<main id="para" hidden>
+  <h2>Para med servern</h2>
+  <p>Skriv koden som står på serverns skärm. Du kan också se den på en enhet som redan är parad.</p>
+  <form id="paraform">
+    <label for="kod">Kod</label>
+    <input id="kod" inputmode="numeric" autocomplete="one-time-code" maxlength="7" placeholder="000 000" required>
+    <label for="enhetsnamn">Namn på den här enheten</label>
+    <input id="enhetsnamn" maxlength="40" required>
+    <p id="parafel" class="fel" role="alert"></p>
+    <button>Para</button>
+  </form>
+</main>
+
+<main id="hem" hidden>
+  <section aria-labelledby="lage">
+    <h2 id="lage"></h2>
+    <p id="uppe"></p>
+    <dl id="matare"></dl>
+  </section>
+  <section>
+    <h2>Lägg till en enhet</h2>
+    <p>Skriv koden i xhu gaming OS, xhu Mobil eller i webbläsaren på en ny enhet.</p>
+    <p id="parkod" aria-live="off"></p>
+    <p id="utgar" class="dov"></p>
+  </section>
+  <section>
+    <h2>Parade enheter</h2>
+    <ul id="enheter"></ul>
+  </section>
+  <section>
+    <h2>System</h2>
+    <dl id="system"></dl>
+  </section>
+</main>
+<script src="app.js"></script>
+</body>
+</html>

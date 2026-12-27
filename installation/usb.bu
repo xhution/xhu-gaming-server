@@ -1,0 +1,38 @@
+# USB-minnet: startar Fedora CoreOS i minnet och kör installeraren på skärmen.
+variant: fcos
+version: 1.5.0
+systemd:
+  units:
+    - name: getty@tty1.service
+      mask: true
+    - name: xhu-installera.service
+      enabled: true
+      contents: |
+        [Unit]
+        Description=Installera xhu gaming server
+        After=systemd-user-sessions.service NetworkManager.service
+        StartLimitIntervalSec=0
+
+        [Service]
+        Environment=IMAGE=@IMAGE@
+        ExecStart=/usr/local/bin/xhu-installera
+        StandardInput=tty-force
+        StandardOutput=tty
+        StandardError=tty
+        TTYPath=/dev/tty1
+        TTYReset=yes
+        Restart=on-failure
+        RestartSec=2
+
+        [Install]
+        WantedBy=multi-user.target
+storage:
+  files:
+    - path: /usr/local/bin/xhu-installera
+      mode: 0755
+      contents:
+        local: xhu-installera
+    - path: /etc/xhu/server.ign
+      mode: 0600
+      contents:
+        local: server.ign

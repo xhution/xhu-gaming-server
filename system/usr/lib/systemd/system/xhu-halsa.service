@@ -1,0 +1,12 @@
+[Unit]
+Description=Kontrollera att servern fungerar efter start
+After=xhu-server.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+StateDirectory=xhu-update
+ExecStart=/usr/libexec/xhu-halsa
+
+[Install]
+WantedBy=multi-user.target

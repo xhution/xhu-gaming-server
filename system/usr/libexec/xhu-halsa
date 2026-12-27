@@ -1,0 +1,23 @@
+#!/usr/bin/bash
+# Körs vid varje start. Svarar inte servern efter en uppdatering går datorn
+# tillbaka till förra versionen av sig själv.
+set -euo pipefail
+mapp=/var/lib/xhu-update
+nu=$(bootc status --json | jq -r '.status.booted.image.imageDigest')
+
+for _ in {1..60}; do
+  if curl -fsS -m 3 http://127.0.0.1/api/info >/dev/null; then
+    echo "$nu" >"$mapp/fungerar"
+    exit 0
+  fi
+  sleep 5
+done
+
+echo "Servern svarar inte"
+# Backa bara från en ny version, och bara om det finns en fungerande att gå till.
+if [[ -s $mapp/fungerar && $(<"$mapp/fungerar") != "$nu" ]]; then
+  echo "$nu" >>"$mapp/trasiga"
+  bootc rollback
+  systemctl reboot
+fi
+exit 1

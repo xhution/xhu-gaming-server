@@ -1,0 +1,17 @@
+[Unit]
+Description=Adress och parkod på serverns skärm
+After=xhu-server.service systemd-vconsole-setup.service
+ConditionPathExists=/dev/tty1
+
+[Service]
+Environment=RUNTIME_DIRECTORY=/run/xhu-server
+ExecStart=/usr/bin/xhu-server skarm
+StandardInput=tty
+StandardOutput=tty
+TTYPath=/dev/tty1
+TTYReset=yes
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

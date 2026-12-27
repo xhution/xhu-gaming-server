@@ -1,0 +1,9 @@
+[Unit]
+Description=Uppdatera xhu gaming server
+Wants=network-online.target
+After=network-online.target xhu-halsa.service
+
+[Service]
+Type=oneshot
+StateDirectory=xhu-update
+ExecStart=/usr/libexec/xhu-update

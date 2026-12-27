@@ -1,0 +1,26 @@
+# Bara för provet: ett lokalt register och ett rotskal på andra serieporten.
+variant: fcos
+version: 1.5.0
+systemd:
+  units:
+    - name: prov-skal.service
+      enabled: true
+      contents: |
+        [Service]
+        ExecStart=/usr/bin/bash --norc --noediting
+        StandardInput=tty-force
+        StandardOutput=tty
+        StandardError=tty
+        TTYPath=/dev/ttyS1
+        Restart=always
+        [Install]
+        WantedBy=multi-user.target
+storage:
+  files:
+    - path: /etc/containers/registries.conf.d/99-prov.conf
+      mode: 0644
+      contents:
+        inline: |
+          [[registry]]
+          location = "10.0.2.2:5000"
+          insecure = true
