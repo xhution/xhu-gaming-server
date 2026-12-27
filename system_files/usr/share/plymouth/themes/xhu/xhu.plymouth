@@ -1,0 +1,8 @@
+[Plymouth Theme]
+Name=xhu gaming server
+Description=Uppstartsskärm för xhu gaming server
+ModuleName=script
+
+[script]
+ImageDir=/usr/share/plymouth/themes/xhu
+ScriptFile=/usr/share/plymouth/themes/xhu/xhu.script

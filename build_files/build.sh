@@ -17,6 +17,17 @@ systemctl enable sshd.service avahi-daemon.service firewalld.service xhu-serverd
 systemctl enable bootc-fetch-apply-updates.timer || true
 systemctl mask sleep.target suspend.target hibernate.target hybrid-sleep.target
 
+# uppstartsskärm i xhu-stil (XHU GAMING SERVER) – initramfs byggs om med temat
+dnf5 install -y plymouth plymouth-plugin-script
+plymouth-set-default-theme xhu
+KVER="$(ls /usr/lib/modules | sort -V | tail -1)"
+DRACUT_NO_XATTR=1 dracut --force --no-hostonly --reproducible --add ostree --add plymouth \
+  --kver "$KVER" "/usr/lib/modules/$KVER/initramfs.img"
+mkdir -p /usr/lib/bootc/kargs.d
+cat > /usr/lib/bootc/kargs.d/05-xhu-splash.toml <<'TOML'
+kargs = ["rhgb", "quiet", "splash"]
+TOML
+
 # namnet i nätverket (kan ändras med: sudo hostnamectl set-hostname ...)
 echo xhu-server > /etc/hostname
 
