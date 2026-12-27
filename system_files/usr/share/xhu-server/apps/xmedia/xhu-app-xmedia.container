@@ -1,0 +1,24 @@
+[Unit]
+Description=xhu app: XHU Media Server
+After=network.target
+
+[Container]
+ContainerName=xhu-app-xmedia
+Image=docker.io/library/python:3.13-alpine
+AutoUpdate=registry
+Network=host
+SecurityLabelDisable=true
+Exec=python3 -u /app/server.py
+Volume=/usr/share/xhu-server/xmedia:/app:ro
+Volume=/usr/share/xhu-server/web:/xhuweb:ro
+Volume=/var/srv/xhu/Filer:/media:ro
+Volume=@DATA@/live:/live
+EnvironmentFile=@ENV@
+
+[Service]
+Restart=always
+TimeoutStartSec=900
+TimeoutStopSec=20
+
+[Install]
+WantedBy=multi-user.target

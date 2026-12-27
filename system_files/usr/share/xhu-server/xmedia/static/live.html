@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="sv">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#000000">
+<title>xhu Live</title>
+<link rel="icon" href="/xhu/logo.png">
+<style>
+@font-face{font-family:Inter;src:url(/xhu/Inter-Black.otf);font-weight:900}
+html,body{margin:0;height:100%;background:#000;color:#fff;font-family:Inter,system-ui,sans-serif;overflow:hidden}
+video{width:100vw;height:100vh;object-fit:contain;background:#000 url(/xhu/logo.png) center/18% no-repeat;display:block}
+.tag{position:fixed;top:calc(14px + env(safe-area-inset-top));left:14px;display:flex;align-items:center;gap:8px;background:rgba(0,0,0,.6);border:1px solid #262626;border-radius:99px;padding:6px 12px 6px 6px;font-weight:900;font-size:12px;letter-spacing:.15em;transition:opacity .4s}
+.tag img{width:26px;height:26px}
+.tag i{width:9px;height:9px;border-radius:50%;background:#444}
+.tag.on{border-color:#BFFF00;color:#BFFF00}
+.tag.on i{background:#BFFF00;animation:p 1.2s infinite}
+@keyframes p{50%{opacity:.25}}
+.msg{position:fixed;bottom:40px;left:0;right:0;text-align:center;color:#8a8a8a;font-size:14px;font-weight:400}
+</style>
+</head>
+<body>
+<video id="v" muted autoplay playsinline controls></video>
+<div class="tag" id="tag"><img src="/xhu/logo.png" alt=""><i></i><span>OFFLINE</span></div>
+<div class="msg" id="msg">Väntar på sändning från speldatorn …</div>
+<script src="/static/hls.min.js"></script>
+<script>
+const v = document.getElementById("v"), tag = document.getElementById("tag"), msg = document.getElementById("msg");
+let hls = null, on = false, hideT = null;
+function start() {
+  if (window.Hls && Hls.isSupported()) {
+    hls = new Hls({ lowLatencyMode: true, liveSyncDurationCount: 2, maxLiveSyncPlaybackRate: 1.5 });
+    hls.loadSource("/hls/live.m3u8"); hls.attachMedia(v);
+    hls.on(Hls.Events.ERROR, (_, d) => { if (d.fatal) stop(); });
+  } else v.src = "/hls/live.m3u8";
+  v.play().catch(() => {});
+}
+function stop() { if (hls) { hls.destroy(); hls = null; } v.removeAttribute("src"); v.load(); on = false; }
+async function tick() {
+  let live = false;
+  try { live = (await (await fetch("/api/status", { cache: "no-store" })).json()).live; } catch (e) {}
+  tag.classList.toggle("on", live); tag.querySelector("span").textContent = live ? "LIVE" : "OFFLINE";
+  msg.style.display = live ? "none" : "";
+  if (live && !on) { on = true; start(); }
+  if (!live && on) stop();
+}
+document.addEventListener("mousemove", () => { tag.style.opacity = 1; clearTimeout(hideT); hideT = setTimeout(() => { if (on) tag.style.opacity = 0; }, 3000); });
+tick(); setInterval(tick, 3000);
+</script>
+</body>
+</html>

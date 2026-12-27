@@ -365,7 +365,23 @@ def env_for(a, st):
                    CS2_CHEATS="1" if st.get("MODE") == "practice" else "0")
     if a["id"] == "ai":
         env.pop("MODEL", None)
+    if a["id"] == "xmedia":
+        live = env.pop("LIVE", "on") != "off"
+        env = {"XMS_NAME": env.get("NAME") or "XHU Media Server", "XMS_PORT": "8090",
+               "XMS_LIBS": XMEDIA_LIBS, "XMS_KEY": st.get("_rcon", "") if live else "",
+               "XMS_LIVE": "/live", "XMS_STATIC": "/app/static", "XMS_XHUWEB": "/xhuweb"}
     return env
+
+
+XMEDIA_LIBS = "Media=/media/Media;Klipp=/media/Klipp;Inspelningar=/media/Inspelningar;Inkommande=/media/Inkommande"
+
+
+def app_client_info(a, st, host):
+    """Det en ihopparad xhu OS-dator behöver för att använda appen (t.ex. sända live)."""
+    if a["id"] == "xmedia" and st and st.get("LIVE", "on") != "off" and st.get("_rcon"):
+        return {"live_ingest": f"http://{host}:8090/ingest/{st['_rcon']}/", "live_key": st["_rcon"],
+                "live_view": f"http://{host}:8090/live"}
+    return None
 
 
 def render_app(a, st):
@@ -524,7 +540,8 @@ def apps_list(host):
         res.append({"id": aid, "name": a["name"], "desc": a["desc"], "state": state, "job": app_jobs.get(aid),
                     "status": inner, "commands": [{"id": c["id"], "label": c["label"]} for c in a.get("commands", [])] if on else [],
                     "open": a.get("open", "").replace("{host}", host), "note": a.get("note", ""),
-                    "min_free_gb": a.get("min_free_gb", 0), "settings": settings_out, "installed": installed})
+                    "min_free_gb": a.get("min_free_gb", 0), "settings": settings_out, "installed": installed,
+                    "client": app_client_info(a, st, host) if on else None})
     return res
 
 

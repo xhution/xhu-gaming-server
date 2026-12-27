@@ -1,0 +1,16 @@
+{
+  "id": "xmedia",
+  "name": "XHU Media Server",
+  "desc": "Din egen mediaserver i xhu-stil – TV:n hittar den direkt (DLNA), spela i webbläsaren och se spelet live från speldatorn.",
+  "port": 8090,
+  "open": "http://{host}:8090",
+  "ports": ["8090/tcp", "1900/udp"],
+  "min_free_gb": 1,
+  "data": ["live"],
+  "note": "TV:n hittar den under Media/DLNA. Starta xhu Live på speldatorn för att sända spelet.",
+  "settings": [
+    {"key": "NAME", "label": "Namn som TV:n visar", "default": "XHU Media Server"},
+    {"key": "LIVE", "label": "Livesändning från speldatorn", "default": "on",
+     "choices": {"on": "På", "off": "Av"}}
+  ]
+}

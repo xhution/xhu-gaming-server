@@ -43,6 +43,7 @@ Slå på appar från **xhu Server** på speldatorn eller från webbsidan i mobil
 | App | Vad | Port |
 |---|---|---|
 | **Mediaserver** (Jellyfin) | Filmer, musik, klipp och inspelningar från `Filer` i TV:n och mobilen | 8096 |
+| **XHU Media Server** (din egen) | DLNA till TV:n, webbspelare i xhu-stil, sök, och **xhu Live**: speldatorn sänder skärm och ljud som syns på `/live` i mobilen, TV:n eller en annan dator | 8090 |
 | **CS2-server** | Din egen Counter-Strike 2-server dygnet runt. Spelläge, karta, lösenord och Steam-token ställs in i appen. Behöver 65 GB. | 27015 |
 | **CS2 Manager (ditt eget)** | Ditt eget [CS2 Manager](https://github.com/xhution/cs2-manager) (privat) med profiler, CounterStrikeSharp och plugins. Hämtas från ditt repo med en GitHub-nyckel som du fyller i på servern. | 27015 |
 | **xhu AI** (Ollama + Open WebUI) | AI-chatt som alltid är igång. Använder grafikkortet i NVIDIA-versionen. | 3000 |
@@ -74,3 +75,14 @@ Brandväggen öppnar appens portar bara när appen är på. CS2-servern och CS2 
 - Två varianter: `xhu-gaming-server` och `xhu-gaming-server-nvidia` (NVIDIA 580 för GTX 900/1000).
 
 Webbsidan använder vanlig HTTP i hemnätverket. Öppna inte port 8484 mot internet.
+
+### XHU Media Server och xhu Live
+
+`usr/share/xhu-server/xmedia/server.py` är Joachims XHU Media Server (v2 för Windows) omgjord för servern –
+bara Pythons standardbibliotek, körs i `python:3.13-alpine`. Biblioteken är `Filer/Media`, `Klipp`,
+`Inspelningar` och `Inkommande` (skrivskyddat). DLNA med sidvis bläddring, SSDP-annonsering, spolning (Range),
+webbsida med sök och spelare, och livesändning som tas emot som HLS via HTTP PUT till `/ingest/<nyckel>/`.
+
+På speldatorn: `xhu-server live` (eller **xhu Live** i startmenyn / **● Sänd live** i xhu Server) kör
+`gpu-screen-recorder` (NVENC, 60 FPS, skrivbordsljud) → `ffmpeg -c copy -f hls -method PUT`. Nyckeln
+hämtas av den parade datorn via `/api/apps` och lämnar aldrig hemnätverket. Fördröjning: ett par sekunder.
