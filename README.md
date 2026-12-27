@@ -21,8 +21,8 @@ Första datorn: **MSI GT72 2QE Dominator Pro** – Intel Core i7 (4 kärnor), GT
 **Del 1 klar för test:** systemet, webbsidan och ihopkopplingen med xhu gaming OS.
 
 ## Installera på en riktig dator (t.ex. MSI GT72)
-1. Starta datorn från **xhu gaming OS-USB:n** (live) med nätverkskabel inkopplad.
-2. Öppna **Portal → Hantera xhu → Installera xhu gaming server**.
+1. Ladda ner ISO:n från [xhution.github.io/xhu-gaming-server](https://xhution.github.io/xhu-gaming-server/) (vanlig eller NVIDIA) och skriv den till en USB-sticka. Servern finns på stickan, så det behövs inget internet. Det går också att använda xhu gaming OS-USB:n, men då hämtas servern från internet.
+2. Starta datorn från stickan. **Installera xhu gaming server** öppnas av sig själv.
 3. Välj disk och version. **NVIDIA GTX 900/1000** för GTX 980M (stäng av Secure Boot i BIOS). Skriv diskens namn för att bekräfta.
 4. När terminalen säger **Klart**: ta ur USB-stickan och starta om.
 
