@@ -62,11 +62,22 @@ async function refresh() {
   }
   const dv = $('devs'); dv.replaceChildren();
   for (const d of s.devices) {
+    const on = Date.now() / 1000 - d.seen < 40;
     const w = el('div', 'item');
-    w.append(el('span', null, d.name + (d.id === myId ? ' (den här)' : '')),
-      el('span', 'muted', 'senast ' + new Date(d.seen * 1000).toLocaleString('sv-SE', { dateStyle: 'short', timeStyle: 'short' })));
+    const right = el('span', 'muted', on ? 'ansluten' : 'senast ' + new Date(d.seen * 1000).toLocaleString('sv-SE', { dateStyle: 'short', timeStyle: 'short' }));
+    w.append(el('span', null, (on ? '● ' : '○ ') + d.name + (d.id === myId ? ' (den här)' : '')));
+    if (!on && d.can_wake) {
+      const b = el('button', 'small lime', 'Väck');
+      b.addEventListener('click', async () => {
+        b.disabled = true; b.textContent = 'Väcker …';
+        const r = await api('/api/wake', { method: 'POST', body: JSON.stringify({ id: d.id }) });
+        b.textContent = r.ok ? 'Skickat' : 'Gick inte'; setTimeout(() => { b.disabled = false; b.textContent = 'Väck'; }, 8000);
+      });
+      w.append(b);
+    } else w.append(right);
     dv.append(w);
   }
+  if (document.activeElement !== $('newname') && !$('newname').value) $('newname').placeholder = s.name;
 }
 
 $('pairform').addEventListener('submit', async (e) => {
@@ -81,10 +92,38 @@ $('pairform').addEventListener('submit', async (e) => {
   } catch { msg.className = 'err'; msg.textContent = 'Når inte servern'; }
 });
 
+function ctrlMsg(t, err) { const m = $('ctrlmsg'); m.className = err ? 'err' : 'muted'; m.textContent = t; }
+async function admin(action, extra = {}) {
+  const r = await api('/api/admin', { method: 'POST', body: JSON.stringify({ action, ...extra }) });
+  if (!r.ok) ctrlMsg(r.j.error || 'Det gick inte', true);
+  return r;
+}
+$('rename').addEventListener('click', async () => {
+  const n = $('newname').value.trim(); if (!n) return;
+  const r = await admin('rename', { name: n }); if (r.ok) { $('newname').value = ''; ctrlMsg('Servern heter nu ' + r.j.name); refresh(); }
+});
+async function checkUpdate(force) {
+  const r = await api('/api/update' + (force ? '?refresh=1' : ''));
+  if (!r.ok) return;
+  const u = r.j; const b = $('updbtn');
+  $('updv').textContent = (u.version ? 'Version ' + u.version + (u.date ? ' · ' + u.date : '') + ' · ' : '') + (u.running ? 'Kontrollerar …' : u.text);
+  if (u.available) { $('updt').textContent = 'Uppdatering finns'; b.textContent = 'Uppdatera'; b.className = 'lime'; b.dataset.mode = 'apply'; }
+  else { $('updt').textContent = 'Uppdateringar'; b.textContent = 'Sök'; b.className = ''; b.dataset.mode = 'check'; }
+  if (u.running) setTimeout(() => checkUpdate(false), 4000);
+}
+$('updbtn').addEventListener('click', async () => {
+  if ($('updbtn').dataset.mode === 'apply') {
+    if (!confirm('Uppdatera servern nu? Den startar om av sig själv när den är klar.')) return;
+    const r = await admin('update'); if (r.ok) ctrlMsg('Uppdaterar … servern startar om när den är klar.');
+  } else { $('updv').textContent = 'Kontrollerar …'; await checkUpdate(true); }
+});
+$('reboot').addEventListener('click', async () => { if (confirm('Starta om servern?')) { const r = await admin('reboot'); if (r.ok) ctrlMsg('Startar om … tillbaka om en minut.'); } });
+$('poweroff').addEventListener('click', async () => { if (confirm('Stänga av servern? Du måste trycka på strömknappen för att starta den igen.')) { const r = await admin('poweroff'); if (r.ok) ctrlMsg('Stängs av.'); } });
+
 $('logout').addEventListener('click', async () => {
   try { await api('/api/unpair', { method: 'POST', body: JSON.stringify({ id: myId }) }); } catch {}
   token = null; store.set(null); show(false);
 });
 
 api('/api/info').then((r) => { $('ver').textContent = r.j.version || ''; }).catch(() => {});
-refresh(); setInterval(refresh, 5000);
+refresh(); setInterval(refresh, 5000); setTimeout(() => token && checkUpdate(false), 800);

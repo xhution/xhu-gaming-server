@@ -1,0 +1,11 @@
+#!/usr/bin/bash
+# Första starten: se till att det finns en användare för underhåll (Alt+F2).
+# Lösenordet "xhu" måste bytas vid första inloggningen. SSH tar bara nycklar, så det går inte att använda över nätverket.
+set -u
+if ! id xhu >/dev/null 2>&1; then
+  useradd -m -G wheel -c "xhu" xhu
+  echo 'xhu:xhu' | chpasswd
+fi
+passwd -e xhu >/dev/null
+mkdir -p /var/lib/xhu-server
+touch /var/lib/xhu-server/.firstboot-klar

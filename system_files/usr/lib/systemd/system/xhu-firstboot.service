@@ -1,11 +1,11 @@
 [Unit]
-Description=xhu gaming server – första starten (byt det tillfälliga lösenordet)
+Description=xhu gaming server – första starten (användaren xhu med tillfälligt lösenord)
 ConditionPathExists=!/var/lib/xhu-server/.firstboot-klar
-After=local-fs.target
+After=local-fs.target systemd-sysusers.service
 
 [Service]
 Type=oneshot
-ExecStart=/usr/bin/bash -c 'id xhu >/dev/null 2>&1 && passwd -e xhu; mkdir -p /var/lib/xhu-server && touch /var/lib/xhu-server/.firstboot-klar'
+ExecStart=/usr/libexec/xhu-firstboot
 
 [Install]
 WantedBy=multi-user.target

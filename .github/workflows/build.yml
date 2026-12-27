@@ -14,16 +14,23 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - variant: ""
+          - variant: "nvidia"
     steps:
       - uses: actions/checkout@v4
 
       - name: Bildnamn
         run: |
           OWNER="$(echo '${{ github.repository_owner }}' | tr '[:upper:]' '[:lower:]')"
-          echo "IMAGE=ghcr.io/${OWNER}/xhu-gaming-server:latest" >> "$GITHUB_ENV"
+          SUFFIX="${{ matrix.variant && format('-{0}', matrix.variant) || '' }}"
+          echo "IMAGE=ghcr.io/${OWNER}/xhu-gaming-server${SUFFIX}:latest" >> "$GITHUB_ENV"
 
       - name: Bygg med podman
-        run: sudo podman build --pull=newer -f Containerfile -t "$IMAGE" .
+        run: sudo podman build --pull=newer --build-arg VARIANT=${{ matrix.variant }} -f Containerfile -t "$IMAGE" .
 
       - name: Ladda upp
         run: |

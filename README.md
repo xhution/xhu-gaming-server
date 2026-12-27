@@ -20,6 +20,14 @@ Första datorn: **MSI GT72 2QE Dominator Pro** – Intel Core i7 (4 kärnor), GT
 ## Status
 **Del 1 klar för test:** systemet, webbsidan och ihopkopplingen med xhu gaming OS.
 
+## Installera på en riktig dator (t.ex. MSI GT72)
+1. Starta datorn från **xhu gaming OS-USB:n** (live) med nätverkskabel inkopplad.
+2. Öppna **Portal → Hantera xhu → Installera xhu gaming server**.
+3. Välj disk och version. **NVIDIA GTX 900/1000** för GTX 980M (stäng av Secure Boot i BIOS). Skriv diskens namn för att bekräfta.
+4. När terminalen säger **Klart**: ta ur USB-stickan och starta om.
+
+Installationen använder `bootc install to-disk`. Hela disken raderas. USB-stickan du startade från och diskar som används går inte att välja.
+
 ## Testa i VMware
 1. Gå till **Actions → Bygg xhu server-disk för VMware** och ladda ner `xhu-gaming-server-vmware` från senaste körningen. Packa upp zip-filen, så får du `xhu-gaming-server.vmdk`.
 2. I VMware: **Create a New Virtual Machine → Custom → I will install the operating system later → Linux, Fedora 64-bit**. Välj 2 processorer, 4 GB RAM och nätverk **Bridged**, så att den syns i hemnätverket.
@@ -45,6 +53,10 @@ Logga in på servern med **Alt+F2**. Användaren är `xhu` och det tillfälliga 
 - `xhu-console` – textskärmen, som används om den grafiska inte kan starta. Inloggning på **Alt+F2**.
 - Servern syns i nätverket som `xhu-server.local` och annonserar `_xhu-server._tcp` (mDNS).
 - Locket kan stängas – servern somnar aldrig. Strömknappen stänger av den säkert.
-- Uppdaterar sig själv varje natt (`bootc`).
+- Uppdaterar sig själv på natten (04:30). Du kan också söka och uppdatera direkt från xhu Server på speldatorn eller i mobilen.
+- **Styr servern** från speldatorn eller mobilen: byt namn, uppdatera, starta om, stäng av.
+- **Väck speldatorn:** mobilens webbsida har en **Väck**-knapp för avstängda datorer (Wake-on-LAN). Slå på väckning i xhu Server på speldatorn och **Wake on LAN** i speldatorns BIOS.
+- **Felsök** (i xhu Server, eller `xhu-server doctor`) kollar nätverk, mDNS, brandvägg, kryptering, filåtkomst, väckning, klocka, internet, disk och temperatur, och säger hur du rättar varje fel.
+- Två varianter: `xhu-gaming-server` och `xhu-gaming-server-nvidia` (NVIDIA 580 för GTX 900/1000).
 
 Webbsidan använder vanlig HTTP i hemnätverket. Öppna inte port 8484 mot internet.

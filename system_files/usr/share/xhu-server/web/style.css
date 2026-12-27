@@ -37,3 +37,12 @@ button.ghost{width:100%;background:transparent;color:#aaa}
 .err{color:#ff7a7a}
 footer{text-align:center;padding:18px 0 calc(18px + env(safe-area-inset-bottom))}
 @media (max-width:380px){.grid{grid-template-columns:1fr}}
+.ctrl{display:flex;gap:10px;margin-top:12px}
+.ctrl input{flex:1;min-width:0;padding:11px 12px;font-size:15px}
+.ctrl button{flex:1}
+.ctrl input+button{flex:0 0 auto}
+.upd{margin-top:14px;padding-top:12px;border-top:1px solid #1d1d1d}
+.upd button{padding:10px 16px}
+button.danger{background:#2a1212;border-color:#5a2020;color:#ffb3b3}
+button.small{padding:6px 12px;font-size:13px;border-radius:9px}
+button.lime{background:var(--lime);color:#000;border:0}

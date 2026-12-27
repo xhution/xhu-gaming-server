@@ -10,6 +10,10 @@ Webbsida och API på port 8484 i hemnätverket:
   POST /api/hello        hjärtslag från xhu gaming OS: namn, MAC-adresser, IP (kräver token)
   GET  /api/events?after=N   väntar (upp till 25 s) på nya händelser – besked i realtid (kräver token)
   POST /api/notify       skicka ett besked till alla andra parade enheter (kräver token)
+  GET  /api/doctor       serverns egen felsökning (kräver token)
+  GET  /api/update       finns det en uppdatering? (kräver token)
+  POST /api/admin        {"action": "rename"|"update"|"reboot"|"poweroff", ...} (kräver token)
+  POST /api/wake         {"id": "..."} väcker en parad dator med Wake-on-LAN (kräver token)
 
 Port 8484 = vanlig HTTP (webbsidan i mobilen). Port 8443 = krypterat (TLS) för xhu gaming OS,
 som kommer ihåg serverns certifikat (fingeravtryck) från parningen och vägrar prata med någon annan.
@@ -34,7 +38,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.3.0"
+VERSION = "0.4.0"
 PORT = int(os.environ.get("XHU_SERVER_PORT", "8484"))
 TLS_PORT = int(os.environ.get("XHU_SERVER_TLS_PORT", "8443"))
 SSH_PORT = int(os.environ.get("XHU_SERVER_SSH_PORT", "22"))
@@ -196,6 +200,149 @@ def ssh_host_key():
 SSH_KEY_RE = re.compile(r"^(ssh-ed25519|ecdsa-sha2-nistp256) [A-Za-z0-9+/=]{40,600}$")
 
 
+def set_server_name(name):
+    name = re.sub(r"[^\w .\-åäöÅÄÖ]", "", str(name)).strip()[:40]
+    if not name:
+        return None
+    write_private(os.path.join(STATE, "name"), name)
+    return name
+
+
+# ---------- uppdateringar ----------
+update_state = {"available": None, "text": "Inte kontrollerat än", "checked": 0, "running": False}
+
+
+def run(cmd, timeout=60):
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        return r.returncode, (r.stdout + r.stderr).strip()
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return 1, str(e)
+
+
+def booted_version():
+    rc, out = run(["bootc", "status", "--json"], 20)
+    try:
+        b = json.loads(out)["status"]["booted"]["image"]
+        return {"version": b.get("version") or "", "date": (b.get("timestamp") or "")[:10]}
+    except (ValueError, KeyError, TypeError):
+        return {"version": "", "date": ""}
+
+
+def check_update():
+    if update_state["running"]:
+        return
+    update_state["running"] = True
+    try:
+        rc, out = run(["bootc", "upgrade", "--check"], 300)
+        low = out.lower()
+        if rc != 0:
+            update_state.update(available=None, text="Kunde inte kontrollera (" + (out.splitlines() or ["okänt fel"])[-1][:120] + ")")
+        elif "no changes" in low or "no update" in low:
+            update_state.update(available=False, text="Senaste versionen")
+        else:
+            was = update_state["available"]
+            update_state.update(available=True, text="En uppdatering finns")
+            if not was:
+                add_event("update", "Uppdatering finns för servern", "Uppdatera från xhu Server på speldatorn eller i mobilen.")
+        update_state["checked"] = int(now())
+    finally:
+        update_state["running"] = False
+
+
+def apply_update():
+    add_event("update", "Servern uppdateras", "Den startar om av sig själv när uppdateringen är klar (några minuter).")
+    rc, out = run(["bootc", "upgrade", "--apply"], 3600)
+    if rc != 0:
+        add_event("warn", "Uppdateringen misslyckades", (out.splitlines() or [""])[-1][:200])
+
+
+def power(action):
+    time.sleep(2)   # svaret hinner fram innan servern går ner
+    add_event("power", "Servern startar om" if action == "reboot" else "Servern stängs av", "")
+    time.sleep(1)
+    subprocess.run(["systemctl", action])
+
+
+# ---------- Wake-on-LAN ----------
+def magic_packet(mac):
+    m = bytes.fromhex(mac.replace(":", ""))
+    return b"\xff" * 6 + m * 16
+
+
+def broadcasts():
+    out = {"255.255.255.255"}
+    rc, txt = run(["ip", "-4", "-o", "addr", "show", "scope", "global"], 5)
+    for brd in re.findall(r"brd (\d+\.\d+\.\d+\.\d+)", txt):
+        out.add(brd)
+    return out
+
+
+def wake(macs):
+    sent = 0
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+    try:
+        for mac in macs:
+            pkt = magic_packet(mac)
+            for addr in broadcasts():
+                for port in (9, 7):
+                    try:
+                        s.sendto(pkt, (addr, port))
+                        sent += 1
+                    except OSError:
+                        pass
+    finally:
+        s.close()
+    return sent
+
+
+# ---------- felsökning ----------
+def doctor():
+    checks = []
+
+    def add(ok, title, fix=""):
+        checks.append({"state": ok, "title": title, "fix": fix})
+
+    ip_list = ips()
+    add("ok" if ip_list else "fail", "Nätverk: " + (", ".join(ip_list) or "ingen adress"),
+        "" if ip_list else "Koppla in nätverkskabeln eller kolla wifi.")
+    for unit, name, fix in (("xhu-serverd", "Serverprogrammet", ""), ("avahi-daemon", "mDNS (så att den hittas)", "sudo systemctl enable --now avahi-daemon"),
+                            ("firewalld", "Brandväggen", "sudo systemctl enable --now firewalld"), ("sshd", "Filåtkomst (SSH/SFTP)", "sudo systemctl enable --now sshd")):
+        rc, out = run(["systemctl", "is-active", unit], 5)
+        st = (out.splitlines() or [""])[0].strip()
+        st = st if st in ("active", "inactive", "failed", "activating", "deactivating") else "okänd"
+        sv = {"active": "igång", "inactive": "avstängd", "failed": "har kraschat", "activating": "startar",
+              "deactivating": "stängs av", "okänd": "okänd"}[st]
+        add("ok" if st == "active" else "fail", f"{name}: {sv}", "" if st == "active" else fix)
+    rc, out = run(["firewall-cmd", "--list-services"], 10)
+    need = {"xhu-server", "mdns", "ssh"}
+    have = set(out.split()) if rc == 0 else set()
+    miss = need - have
+    add("ok" if rc == 0 and not miss else "warn", "Brandväggen släpper igenom xhu" if not miss else "Brandväggen saknar: " + ", ".join(sorted(miss)),
+        "" if not miss else "sudo firewall-cmd --permanent --add-service={xhu-server,mdns,ssh} && sudo firewall-cmd --reload")
+    add("ok" if tls_fingerprint() else "fail", "Krypteringen (TLS) är klar" if tls_fingerprint() else "Inget TLS-certifikat",
+        "" if tls_fingerprint() else "sudo systemctl restart xhu-serverd")
+    rc, out = run(["timedatectl", "show", "-p", "NTPSynchronized", "--value"], 5)
+    add("ok" if out.strip() == "yes" else "warn", "Klockan är synkad" if out.strip() == "yes" else "Klockan är inte synkad",
+        "" if out.strip() == "yes" else "Kolla internetanslutningen. Fel tid kan göra uppdateringar och certifikat ogiltiga.")
+    try:
+        socket.getaddrinfo("ghcr.io", 443)
+        add("ok", "Internet (för uppdateringar)")
+    except OSError:
+        add("warn", "Når inte internet", "Servern fungerar i hemnätverket, men kan inte uppdatera sig.")
+    for d in disks():
+        pct = 100 * d["used"] / d["total"] if d["total"] else 0
+        add("ok" if pct < 90 else "warn", f"Disk {d['mount']}: {d['free'] // 2**30} GB ledigt",
+            "" if pct < 90 else "Rensa i Filer eller lägg till en disk.")
+    t = temps()
+    if t is not None:
+        add("ok" if t < 85 else "warn", f"Temperatur {t} °C", "" if t < 85 else "Rensa fläktarna och ställ datorn så att luften kommer fram.")
+    keys = sum(1 for d in load_devices() if d.get("ssh_key"))
+    add("ok", f"{len(load_devices())} parade enheter, {keys} med filåtkomst")
+    return checks
+
+
 def server_name():
     try:
         return open(os.path.join(STATE, "name"), encoding="utf-8").read().strip() or socket.gethostname()
@@ -311,7 +458,7 @@ def status():
         "cpu": cpu_percent(), "load": os.getloadavg()[0], "cores": os.cpu_count(), "mem": meminfo(),
         "disks": disks(), "temp": temps(), "gpu": gpu(), "battery": battery(), "ips": ips(),
         "id": server_id(),
-        "devices": [{k: d[k] for k in ("id", "name", "paired", "seen", "host", "ip", "os") if k in d} for d in load_devices()],
+        "devices": [{k: d[k] for k in ("id", "name", "paired", "seen", "host", "ip", "os", "wol") if k in d} | {"can_wake": bool(d.get("macs"))} for d in load_devices()],
     }
 
 
@@ -405,6 +552,16 @@ class H(BaseHTTPRequestHandler):
             st["events"] = list(events)[-6:]
             st["hostname"] = socket.gethostname()
             return self.send(200, st)
+        if path == "/api/doctor":
+            if not find_device(self.token()):
+                return self.send(401, {"error": "inte parad"})
+            return self.send(200, {"checks": doctor(), "version": VERSION})
+        if path == "/api/update":
+            if not find_device(self.token()):
+                return self.send(401, {"error": "inte parad"})
+            if now() - update_state["checked"] > 3600 or "refresh" in self.path:
+                threading.Thread(target=check_update, daemon=True).start()
+            return self.send(200, {**update_state, **booted_version()})
         if path == "/api/events":
             if not find_device(self.token()):
                 return self.send(401, {"error": "inte parad"})
@@ -466,6 +623,7 @@ class H(BaseHTTPRequestHandler):
                 "macs": [m for m in (str(x).lower() for x in data.get("macs", [])[:8]) if mac_re.match(m)],
                 "ip": ip,
                 "os": re.sub(r"[^\w .\-]", "", str(data.get("os", "")))[:40],
+                "wol": bool(data.get("wol")),
             }
             with lock:
                 devs = load_devices()
@@ -486,6 +644,34 @@ class H(BaseHTTPRequestHandler):
                 save_devices(devs)
                 write_sftp_keys()
             return self.send(200, {"ok": True})
+        if path == "/api/admin":
+            d = find_device(self.token())
+            if not d:
+                return self.send(401, {"error": "inte parad"})
+            act = data.get("action")
+            if act == "rename":
+                n = set_server_name(data.get("name", ""))
+                if not n:
+                    return self.send(400, {"error": "Ogiltigt namn"})
+                add_event("info", "Servern har bytt namn", f"Den heter nu {n}.", source=d["id"])
+                return self.send(200, {"ok": True, "name": n})
+            if act == "update":
+                threading.Thread(target=apply_update, daemon=True).start()
+                return self.send(200, {"ok": True})
+            if act in ("reboot", "poweroff"):
+                threading.Thread(target=power, args=(act,), daemon=True).start()
+                return self.send(200, {"ok": True})
+            return self.send(400, {"error": "Okänd åtgärd"})
+        if path == "/api/wake":
+            d = find_device(self.token())
+            if not d:
+                return self.send(401, {"error": "inte parad"})
+            target = next((x for x in load_devices() if x.get("id") == str(data.get("id"))), None)
+            if not target or not target.get("macs"):
+                return self.send(404, {"error": "Datorn har inte berättat sitt nätverkskort än – starta den en gång med xhu gaming OS."})
+            n = wake(target["macs"])
+            add_event("wake", f"Väcker {target.get('name')}", "", source=d["id"])
+            return self.send(200, {"ok": True, "sent": n})
         if path == "/api/notify":
             d = find_device(self.token())
             if not d:
@@ -509,8 +695,12 @@ def monitor():
     """Håller koll och skickar besked: full disk, varm processor, enheter som kommer och går."""
     warned = {}
     online = {}
+    next_update_check = time.time() + 600
     while True:
         try:
+            if time.time() > next_update_check:
+                next_update_check = time.time() + 6 * 3600
+                check_update()
             for d in disks():
                 pct = 100 * d["used"] / d["total"] if d["total"] else 0
                 key = "disk" + d["mount"]

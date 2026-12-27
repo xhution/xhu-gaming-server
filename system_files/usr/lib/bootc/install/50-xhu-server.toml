@@ -1,0 +1,3 @@
+# Standard för "bootc install to-disk": xfs på hela disken
+[install.filesystem.root]
+type = "xfs"
