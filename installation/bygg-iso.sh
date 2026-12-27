@@ -7,7 +7,7 @@ har=$(dirname "$(realpath "$0")")
 arbete=$(mktemp -d)
 trap 'rm -rf "$arbete"' EXIT
 
-butane() { podman run --rm -i -v "$arbete:/w:Z" -w /w quay.io/coreos/butane:release --strict --files-dir /w "$@"; }
+butane() { podman run --rm -i -v "$arbete:/w:Z" -w /w quay.io/coreos/butane:release --strict --files-dir /w; }
 installer() { podman run --rm -v "$arbete:/w:Z" -w /w quay.io/coreos/coreos-installer:release "$@"; }
 
 cp "$har/xhu-installera" "$arbete/"

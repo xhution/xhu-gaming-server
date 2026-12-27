@@ -38,7 +38,9 @@ for i in "${!diskar[@]}"; do
   printf '     Innehåll nu: %b\n\n' "${innehall:-tom}"
 done
 read -rp "  Skriv numret: " nr
-[[ $nr =~ ^[0-9]+$ ]] && ((nr >= 1 && nr <= ${#diskar[@]})) || fel "Det numret finns inte."
+if ! [[ $nr =~ ^[1-9]$ ]] || ((nr > ${#diskar[@]})); then
+  fel "Det numret finns inte."
+fi
 disk=${diskar[nr - 1]}
 
 echo
