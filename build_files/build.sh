@@ -28,6 +28,9 @@ cat > /usr/lib/bootc/kargs.d/05-xhu-splash.toml <<'TOML'
 kargs = ["rhgb", "quiet", "splash"]
 TOML
 
+# svensk tid (kan ändras med: sudo timedatectl set-timezone ...)
+ln -sf ../usr/share/zoneinfo/Europe/Stockholm /etc/localtime
+
 # namnet i nätverket (kan ändras med: sudo hostnamectl set-hostname ...)
 echo xhu-server > /etc/hostname
 

@@ -1,11 +1,11 @@
 [Unit]
-Description=xhu gaming server – namnet i nätverket (xhu-server)
+Description=xhu gaming server – namnet i nätverket (xhu-server) och svensk tid
 After=systemd-hostnamed.service
 Before=avahi-daemon.service xhu-serverd.service
 
 [Service]
 Type=oneshot
-ExecStart=/usr/bin/bash -c 'case "$(hostnamectl hostname 2>/dev/null)" in ""|fedora|localhost|localhost.localdomain) hostnamectl set-hostname xhu-server ;; esac'
+ExecStart=/usr/bin/bash -c '[ "$(timedatectl show -p Timezone --value 2>/dev/null)" = UTC ] && timedatectl set-timezone Europe/Stockholm; case "$(hostnamectl hostname 2>/dev/null)" in ""|fedora|localhost|localhost.localdomain) hostnamectl set-hostname xhu-server ;; esac'
 
 [Install]
 WantedBy=multi-user.target
