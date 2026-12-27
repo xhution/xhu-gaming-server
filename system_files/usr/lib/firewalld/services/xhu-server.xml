@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<service>
+  <short>xhu gaming server</short>
+  <description>Webbsida och API för xhu gaming server</description>
+  <port protocol="tcp" port="8484"/>
+</service>

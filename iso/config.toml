@@ -1,0 +1,10 @@
+# Installationen frågar själv efter disk och användare (inget raderas utan att du väljer disk).
+[customizations.installer.kickstart]
+contents = """
+text
+lang sv_SE.UTF-8
+keyboard --vckeymap=se --xlayouts=se
+timezone Europe/Stockholm --utc
+network --bootproto=dhcp --device=link --activate --hostname=xhu-server
+reboot --eject
+"""

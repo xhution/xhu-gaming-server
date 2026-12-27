@@ -1,0 +1,19 @@
+[Unit]
+Description=xhu gaming server – webbsida, API och parning
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/libexec/xhu-serverd
+RuntimeDirectory=xhu-server
+RuntimeDirectoryMode=0700
+StateDirectory=xhu-server
+StateDirectoryMode=0700
+Restart=always
+RestartSec=3
+NoNewPrivileges=yes
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

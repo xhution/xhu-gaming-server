@@ -1,0 +1,356 @@
+#!/usr/bin/python3 -I
+"""xhu gaming server – serverns hjärta.
+
+Webbsida och API på port 8484 i hemnätverket:
+  GET  /                 webbsidan (mobilvänlig)
+  GET  /api/info         namn, version, om någon enhet är parad (öppen)
+  POST /api/pair         {"code": "123456", "device": "Joachims PC"} -> {"token": ...}
+  GET  /api/status       CPU, minne, diskar, temperatur, grafikkort, enheter (kräver token)
+  POST /api/unpair       {"id": "..."} tar bort en parad enhet (kräver token)
+
+Parningskoden (6 siffror) visas på serverns skärm och byts var 10:e minut och efter varje lyckad parning.
+Fel kod för ofta låser parningen en stund. Tokens sparas bara som SHA-256-hash.
+"""
+import hashlib
+import hmac
+import json
+import os
+import platform
+import re
+import secrets
+import shutil
+import socket
+import subprocess
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+VERSION = "0.1.0"
+PORT = int(os.environ.get("XHU_SERVER_PORT", "8484"))
+STATE = os.environ.get("XHU_SERVER_STATE", "/var/lib/xhu-server")
+RUN = os.environ.get("XHU_SERVER_RUN", "/run/xhu-server")
+WEB = os.environ.get("XHU_SERVER_WEB", "/usr/share/xhu-server/web")
+DEVICES = os.path.join(STATE, "devices.json")
+CODE_FILE = os.path.join(RUN, "code")
+CODE_TTL = 600
+MAX_BODY = 4096
+
+lock = threading.Lock()
+code = {"value": "", "until": 0}
+fails = {}           # ip -> [tidpunkter för fel kod]
+locked_until = [0.0]
+cpu_prev = [None]
+
+
+def now():
+    return time.time()
+
+
+def write_private(path, text):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + ".tmp"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(text)
+    os.replace(tmp, path)
+
+
+def new_code():
+    code["value"] = f"{secrets.randbelow(10**6):06d}"
+    code["until"] = now() + CODE_TTL
+    write_private(CODE_FILE, json.dumps({"code": code["value"], "until": int(code["until"])}))
+
+
+def current_code():
+    if now() >= code["until"] or not code["value"]:
+        new_code()
+    return code["value"]
+
+
+def load_devices():
+    try:
+        return json.load(open(DEVICES, encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+
+
+def save_devices(devs):
+    write_private(DEVICES, json.dumps(devs, ensure_ascii=False, indent=1))
+
+
+def token_hash(tok):
+    return hashlib.sha256(tok.encode()).hexdigest()
+
+
+def find_device(tok):
+    if not tok:
+        return None
+    h = token_hash(tok)
+    for d in load_devices():
+        if hmac.compare_digest(d.get("hash", ""), h):
+            return d
+    return None
+
+
+def server_name():
+    try:
+        return open(os.path.join(STATE, "name"), encoding="utf-8").read().strip() or socket.gethostname()
+    except OSError:
+        return socket.gethostname()
+
+
+# ---------- status ----------
+
+def cpu_percent():
+    try:
+        vals = [int(x) for x in open("/proc/stat").readline().split()[1:]]
+    except OSError:
+        return None
+    idle, total = vals[3] + vals[4], sum(vals)
+    prev, cpu_prev[0] = cpu_prev[0], (idle, total)
+    if not prev or total == prev[1]:
+        return None
+    return round(100 * (1 - (idle - prev[0]) / (total - prev[1])), 1)
+
+
+def meminfo():
+    m = {}
+    try:
+        for line in open("/proc/meminfo"):
+            k, v = line.split(":", 1)
+            m[k] = int(v.split()[0]) * 1024
+    except OSError:
+        return {}
+    return {"total": m.get("MemTotal", 0), "used": m.get("MemTotal", 0) - m.get("MemAvailable", 0)}
+
+
+def disks():
+    out, seen = [], set()
+    try:
+        mounts = [l.split() for l in open("/proc/mounts")]
+    except OSError:
+        mounts = []
+    for dev, mp, fs, *_ in mounts:
+        if not dev.startswith("/dev/") or fs in ("squashfs", "iso9660") or dev in seen:
+            continue
+        if mp not in ("/sysroot", "/") and not mp.startswith(("/var/mnt/", "/var/home", "/mnt/")):
+            continue
+        seen.add(dev)
+        try:
+            u = shutil.disk_usage(mp)
+        except OSError:
+            continue
+        out.append({"mount": "/" if mp == "/sysroot" else mp, "total": u.total, "used": u.used, "free": u.free})
+    return out
+
+
+def temps():
+    best = None
+    base = "/sys/class/thermal"
+    try:
+        for z in os.listdir(base):
+            if not z.startswith("thermal_zone"):
+                continue
+            try:
+                t = int(open(os.path.join(base, z, "temp")).read()) / 1000
+                kind = open(os.path.join(base, z, "type")).read().strip()
+            except (OSError, ValueError):
+                continue
+            if 0 < t < 130 and (best is None or "pkg" in kind or "x86" in kind):
+                best = round(t, 1)
+    except OSError:
+        pass
+    return best
+
+
+def gpu():
+    if not shutil.which("nvidia-smi"):
+        return None
+    try:
+        r = subprocess.run(["nvidia-smi", "--query-gpu=name,temperature.gpu,utilization.gpu,memory.used,memory.total",
+                            "--format=csv,noheader,nounits"], capture_output=True, text=True, timeout=5)
+        name, t, util, mu, mt = [x.strip() for x in r.stdout.splitlines()[0].split(",")]
+        return {"name": name, "temp": int(t), "util": int(util), "mem_used": int(mu), "mem_total": int(mt)}
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def battery():
+    for b in ("BAT0", "BAT1"):
+        p = f"/sys/class/power_supply/{b}"
+        if os.path.isdir(p):
+            try:
+                return {"percent": int(open(p + "/capacity").read()), "status": open(p + "/status").read().strip()}
+            except (OSError, ValueError):
+                return None
+    return None
+
+
+def ips():
+    try:
+        r = subprocess.run(["hostname", "-I"], capture_output=True, text=True, timeout=3)
+        return [x for x in r.stdout.split() if ":" not in x]
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def uptime():
+    try:
+        return int(float(open("/proc/uptime").read().split()[0]))
+    except OSError:
+        return 0
+
+
+def status():
+    return {
+        "name": server_name(), "version": VERSION, "kernel": platform.release(), "uptime": uptime(),
+        "cpu": cpu_percent(), "load": os.getloadavg()[0], "cores": os.cpu_count(), "mem": meminfo(),
+        "disks": disks(), "temp": temps(), "gpu": gpu(), "battery": battery(), "ips": ips(),
+        "devices": [{k: d[k] for k in ("id", "name", "paired", "seen") if k in d} for d in load_devices()],
+    }
+
+
+# ---------- http ----------
+
+class H(BaseHTTPRequestHandler):
+    server_version = "xhu-server"
+    sys_version = ""
+
+    def log_message(self, fmt, *args):  # tyst i journalen förutom fel
+        pass
+
+    def send(self, code_, obj=None, ctype="application/json", body=None, extra=None):
+        if body is None:
+            body = json.dumps(obj, ensure_ascii=False).encode()
+        self.send_response(code_)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        if ctype.startswith("text/html"):
+            self.send_header("Content-Security-Policy",
+                             "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; "
+                             "connect-src 'self'; frame-ancestors 'none'")
+        for k, v in (extra or {}).items():
+            self.send_header(k, v)
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(body)
+
+    def token(self):
+        a = self.headers.get("Authorization", "")
+        return a[7:].strip() if a.startswith("Bearer ") else ""
+
+    def body(self):
+        n = int(self.headers.get("Content-Length") or 0)
+        if n > MAX_BODY:
+            raise ValueError("för stor")
+        try:
+            return json.loads(self.rfile.read(n) or b"{}")
+        except ValueError:
+            return {}
+
+    def static(self, rel):
+        safe = {"": "index.html", "index.html": "index.html", "app.js": "app.js", "style.css": "style.css",
+                "logo.png": "logo.png", "Inter-Regular.otf": "Inter-Regular.otf", "Inter-Bold.otf": "Inter-Bold.otf",
+                "Inter-Black.otf": "Inter-Black.otf", "manifest.json": "manifest.json"}
+        name = safe.get(rel)
+        if not name:
+            return self.send(404, {"error": "finns inte"})
+        types = {"html": "text/html; charset=utf-8", "js": "text/javascript; charset=utf-8", "css": "text/css; charset=utf-8",
+                 "png": "image/png", "otf": "font/otf", "json": "application/manifest+json"}
+        try:
+            data = open(os.path.join(WEB, name), "rb").read()
+        except OSError:
+            return self.send(404, {"error": "finns inte"})
+        self.send(200, ctype=types[name.rsplit(".", 1)[1]], body=data)
+
+    def do_HEAD(self):
+        self.do_GET()
+
+    def do_GET(self):
+        path = self.path.split("?", 1)[0]
+        if path == "/api/info":
+            return self.send(200, {"name": server_name(), "version": VERSION, "kind": "xhu-gaming-server",
+                                   "paired": bool(load_devices())})
+        if path == "/api/status":
+            d = find_device(self.token())
+            if not d:
+                return self.send(401, {"error": "inte parad"})
+            with lock:
+                devs = load_devices()
+                for x in devs:
+                    if x.get("id") == d.get("id"):
+                        x["seen"] = int(now())
+                save_devices(devs)
+            return self.send(200, status())
+        if path.startswith("/api/"):
+            return self.send(404, {"error": "finns inte"})
+        return self.static(path.lstrip("/"))
+
+    def do_POST(self):
+        path = self.path.split("?", 1)[0]
+        try:
+            data = self.body()
+        except ValueError:
+            return self.send(413, {"error": "för stor"})
+        ip = self.client_address[0]
+        if path == "/api/pair":
+            with lock:
+                t = now()
+                if t < locked_until[0]:
+                    return self.send(429, {"error": "För många fel – vänta en minut", "wait": int(locked_until[0] - t)})
+                recent = [x for x in fails.get(ip, []) if t - x < 600]
+                if len(recent) >= 5:
+                    return self.send(429, {"error": "För många fel från den här enheten – vänta 10 minuter"})
+                given = re.sub(r"\D", "", str(data.get("code", "")))[:6]
+                if not hmac.compare_digest(given.encode(), current_code().encode()):
+                    recent.append(t)
+                    fails[ip] = recent
+                    if sum(len([x for x in v if t - x < 60]) for v in fails.values()) >= 10:
+                        locked_until[0] = t + 60
+                    return self.send(403, {"error": "Fel kod"})
+                fails.pop(ip, None)
+                tok = secrets.token_urlsafe(32)
+                name = re.sub(r"[^\w .\-åäöÅÄÖ]", "", str(data.get("device", "Enhet")))[:40] or "Enhet"
+                devs = load_devices()
+                dev = {"id": secrets.token_hex(6), "name": name, "hash": token_hash(tok), "paired": int(t), "seen": int(t)}
+                devs.append(dev)
+                save_devices(devs)
+                new_code()   # en kod går bara att använda en gång
+            return self.send(200, {"token": tok, "id": dev["id"], "name": server_name()})
+        if path == "/api/unpair":
+            d = find_device(self.token())
+            if not d:
+                return self.send(401, {"error": "inte parad"})
+            target = str(data.get("id") or d["id"])
+            with lock:
+                devs = [x for x in load_devices() if x.get("id") != target]
+                save_devices(devs)
+            return self.send(200, {"ok": True})
+        return self.send(404, {"error": "finns inte"})
+
+
+def code_loop():
+    while True:
+        with lock:
+            current_code()
+        time.sleep(5)
+
+
+def main():
+    os.makedirs(STATE, exist_ok=True)
+    os.chmod(STATE, 0o700)
+    with lock:
+        new_code()
+    threading.Thread(target=code_loop, daemon=True).start()
+    cpu_percent()
+    srv = ThreadingHTTPServer(("", PORT), H)
+    srv.daemon_threads = True
+    print(f"xhu-serverd {VERSION} lyssnar på port {PORT}", flush=True)
+    srv.serve_forever()
+
+
+if __name__ == "__main__":
+    main()

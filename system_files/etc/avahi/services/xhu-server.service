@@ -1,0 +1,10 @@
+<?xml version="1.0" standalone='no'?>
+<!DOCTYPE service-group SYSTEM "avahi-service.dtd">
+<service-group>
+  <name replace-wildcards="yes">xhu gaming server (%h)</name>
+  <service>
+    <type>_xhu-server._tcp</type>
+    <port>8484</port>
+    <txt-record>kind=xhu-gaming-server</txt-record>
+  </service>
+</service-group>

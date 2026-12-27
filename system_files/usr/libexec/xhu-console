@@ -1,0 +1,110 @@
+#!/usr/bin/python3 -I
+"""Serverns egen skärm (tty1): logga, adress, parningskod och status. Uppdateras var 5:e sekund.
+Inloggning finns kvar på Alt+F2."""
+import json
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import time
+
+L = "\033[38;2;191;255;0m"      # lime
+W = "\033[97m"
+G = "\033[38;2;140;140;140m"
+R = "\033[0m"
+B = "\033[1m"
+RUN = os.environ.get("XHU_SERVER_RUN", "/run/xhu-server")
+STATE = os.environ.get("XHU_SERVER_STATE", "/var/lib/xhu-server")
+
+LOGO = """
+  ██╗  ██╗██╗  ██╗██╗   ██╗
+  ╚██╗██╔╝██║  ██║██║   ██║
+   ╚███╔╝ ███████║██║   ██║   GAMING SERVER
+   ██╔██╗ ██╔══██║██║   ██║
+  ██╔╝ ██╗██║  ██║╚██████╔╝
+  ╚═╝  ╚═╝╚═╝  ╚═╝ ╚═════╝
+"""
+
+
+def ip():
+    try:
+        out = subprocess.run(["hostname", "-I"], capture_output=True, text=True, timeout=3).stdout.split()
+        return next((x for x in out if ":" not in x), None)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def pair_code():
+    try:
+        d = json.load(open(os.path.join(RUN, "code")))
+        left = max(0, int(d["until"] - time.time()))
+        return d["code"], left
+    except (OSError, ValueError, KeyError):
+        return None, 0
+
+
+def devices():
+    try:
+        return json.load(open(os.path.join(STATE, "devices.json")))
+    except (OSError, ValueError):
+        return []
+
+
+def human(n):
+    for u in ("B", "KB", "MB", "GB", "TB"):
+        if n < 1024 or u == "TB":
+            return f"{n:.0f} {u}" if u in ("B", "KB", "MB") else f"{n:.1f} {u}"
+        n /= 1024
+
+
+def screen():
+    cols = shutil.get_terminal_size((80, 25)).columns
+    lines = ["\033[2J\033[H", L + B + LOGO + R]
+    a = ip()
+    host = socket.gethostname()
+    if a:
+        lines.append(f"  {G}Webbsida{R}    {W}{B}http://{a}:8484{R}   {G}eller{R} http://{host}.local:8484")
+    else:
+        lines.append(f"  {G}Nätverk{R}     \033[38;2;255;180;92mInte ansluten – koppla in nätverkskabeln{R}")
+    c, left = pair_code()
+    if c:
+        spaced = " ".join(c[:3]) + "   " + " ".join(c[3:])
+        lines.append("")
+        lines.append(f"  {G}Parningskod{R} {L}{B}{spaced}{R}   {G}(ny om {left // 60}:{left % 60:02d}){R}")
+        lines.append(f"  {G}Skriv koden i xhu Portal → xhu Server på speldatorn, eller på webbsidan i mobilen.{R}")
+    devs = devices()
+    lines.append("")
+    lines.append(f"  {G}Parade enheter{R} {W}{len(devs)}{R}" + (": " + ", ".join(d.get("name", "?") for d in devs[:4]) if devs else ""))
+    try:
+        u = shutil.disk_usage("/sysroot" if os.path.isdir("/sysroot") else "/")
+        lines.append(f"  {G}Disk{R}        {human(u.free)} ledigt av {human(u.total)}")
+    except OSError:
+        pass
+    try:
+        la = os.getloadavg()[0]
+        up = int(float(open("/proc/uptime").read().split()[0]))
+        lines.append(f"  {G}Belastning{R}  {la:.2f}    {G}Igång{R} {up // 86400} d {up % 86400 // 3600} h {up % 3600 // 60} min")
+    except OSError:
+        pass
+    lines.append("")
+    lines.append(f"  {G}" + "─" * min(cols - 4, 70) + R)
+    lines.append(f"  {G}Logga in: Alt+F2   ·   Stäng av säkert: tryck på strömknappen en gång{R}")
+    return "\n".join(lines)
+
+
+def main():
+    sys.stdout.write("\033[?25l")
+    while True:
+        try:
+            sys.stdout.write(screen())
+            sys.stdout.flush()
+        except Exception:  # noqa: BLE001
+            pass
+        if os.environ.get("XHU_CONSOLE_ONCE"):
+            return
+        time.sleep(5)
+
+
+if __name__ == "__main__":
+    main()

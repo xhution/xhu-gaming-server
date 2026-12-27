@@ -1,0 +1,31 @@
+name: Bygg xhu gaming server
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "30 4 * * *"   # bygger om varje natt med senaste Fedora
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Bildnamn
+        run: |
+          OWNER="$(echo '${{ github.repository_owner }}' | tr '[:upper:]' '[:lower:]')"
+          echo "IMAGE=ghcr.io/${OWNER}/xhu-gaming-server:latest" >> "$GITHUB_ENV"
+
+      - name: Bygg med podman
+        run: sudo podman build --pull=newer -f Containerfile -t "$IMAGE" .
+
+      - name: Ladda upp
+        run: |
+          echo "${{ secrets.GITHUB_TOKEN }}" | sudo podman login ghcr.io -u "${{ github.actor }}" --password-stdin
+          sudo podman push "$IMAGE"

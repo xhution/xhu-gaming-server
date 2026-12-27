@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="sv">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0a0a0a">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<link rel="apple-touch-icon" href="logo.png">
+<link rel="icon" href="logo.png">
+<link rel="manifest" href="manifest.json">
+<link rel="stylesheet" href="style.css">
+<title>xhu gaming server</title>
+</head>
+<body>
+<header>
+  <img src="logo.png" alt="" class="logo">
+  <div><div class="lbl">XHU</div><h1>Gaming Server</h1></div>
+  <span id="dot" class="dot"></span>
+</header>
+
+<main>
+  <section id="pair" class="card" hidden>
+    <div class="lbl">PARA IHOP</div>
+    <h2>Skriv koden som syns på serverns skärm</h2>
+    <form id="pairform" autocomplete="off">
+      <input id="code" inputmode="numeric" pattern="[0-9 ]*" maxlength="7" placeholder="123 456" aria-label="Parningskod">
+      <input id="dev" maxlength="40" placeholder="Namn på den här enheten" aria-label="Enhetens namn">
+      <button type="submit" class="primary">Para ihop</button>
+    </form>
+    <p id="pairmsg" class="muted"></p>
+  </section>
+
+  <section id="dash" hidden>
+    <div class="card">
+      <div class="row"><div><div class="lbl">SERVER</div><h2 id="name">–</h2></div><span id="up" class="chip"></span></div>
+      <p class="muted" id="addr"></p>
+    </div>
+    <div class="grid">
+      <div class="card stat"><div class="lbl">PROCESSOR</div><b id="cpu">–</b><div class="bar"><i id="cpub"></i></div><span class="muted" id="cpus"></span></div>
+      <div class="card stat"><div class="lbl">MINNE</div><b id="mem">–</b><div class="bar"><i id="memb"></i></div><span class="muted" id="mems"></span></div>
+      <div class="card stat"><div class="lbl">TEMPERATUR</div><b id="temp">–</b><span class="muted" id="temps"></span></div>
+      <div class="card stat"><div class="lbl">BATTERI</div><b id="bat">–</b><span class="muted" id="bats"></span></div>
+    </div>
+    <div class="card" id="gpucard" hidden><div class="lbl">GRAFIKKORT</div><h3 id="gpun"></h3><div class="bar"><i id="gpub"></i></div><span class="muted" id="gpus"></span></div>
+    <div class="card"><div class="lbl">DISKAR</div><div id="disks"></div></div>
+    <div class="card"><div class="lbl">PARADE ENHETER</div><div id="devs"></div></div>
+    <button id="logout" class="ghost">Koppla bort den här enheten</button>
+  </section>
+</main>
+<footer class="muted">xhu gaming server <span id="ver"></span></footer>
+<script src="app.js"></script>
+</body>
+</html>

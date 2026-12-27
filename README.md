@@ -18,4 +18,20 @@ Första datorn: **MSI GT72 2QE Dominator Pro** – Intel Core i7 (4 kärnor), GT
 5. **Larm** i mobilen (disk full, server kraschad, nedladdning klar)
 
 ## Status
-Planering.
+**Del 1 klar för test:** systemet, webbsidan och ihopkopplingen med xhu gaming OS.
+
+## Testa i VMware
+1. Gå till **Actions → Bygg xhu server-ISO** och ladda ner `xhu-gaming-server-iso` från senaste körningen (ett zip med ISO-filen).
+2. Skapa en ny VM: Linux → Fedora 64-bit, 2 processorer, 4 GB RAM, 40 GB disk, nätverk **Bridged** (så den syns i hemnätverket).
+3. Starta från ISO-filen. Installationen frågar efter **disk** och **användare** – välj VM-disken och skapa en användare med administratörsrätt.
+4. Efter omstarten visar skärmen adress och **parningskod**.
+5. På speldatorn: Portal → Hantera xhu → **xhu Server**, skriv koden. I mobilen: öppna adressen och skriv koden där.
+
+## Så fungerar det
+- `xhu-serverd` – webbsida och API på port 8484. Koden byts var 10:e minut och efter varje parning. Fem fel i rad från samma enhet låser parningen i 10 minuter.
+- `xhu-console` – serverns skärm (tty1) med adress, kod och status. Inloggning på **Alt+F2**.
+- Servern syns i nätverket som `xhu-server.local` och annonserar `_xhu-server._tcp` (mDNS).
+- Locket kan stängas – servern somnar aldrig. Strömknappen stänger av den säkert.
+- Uppdaterar sig själv varje natt (`bootc`).
+
+Webbsidan använder vanlig HTTP i hemnätverket. Öppna inte port 8484 mot internet.
