@@ -580,9 +580,9 @@ def doctor():
 
 def server_name():
     try:
-        return open(os.path.join(STATE, "name"), encoding="utf-8").read().strip() or socket.gethostname()
+        return open(os.path.join(STATE, "name"), encoding="utf-8").read().strip() or "xhu gaming server"
     except OSError:
-        return socket.gethostname()
+        return "xhu gaming server"
 
 
 # ---------- status ----------

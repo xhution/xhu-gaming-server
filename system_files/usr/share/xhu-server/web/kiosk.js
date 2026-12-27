@@ -33,7 +33,7 @@ async function tick() {
   const d = (s.disks || [])[0];
   if (d) { const p = 100 * d.used / d.total; $('disk').textContent = human(d.free); bar($('diskb'), p); $('disks').textContent = `ledigt av ${human(d.total)}`; }
   if (s.gpu) { $('gpucard').hidden = false; $('gpu').textContent = s.gpu.util + ' %'; bar($('gpub'), s.gpu.util); $('gpus').textContent = `${s.gpu.name} · ${s.gpu.temp} °C`; }
-  const up = s.uptime; $('up').textContent = up >= 86400 ? `${Math.floor(up / 86400)} d ${Math.floor(up % 86400 / 3600)} h` : `${Math.floor(up / 3600)} h ${Math.floor(up % 3600 / 60)} min`;
+  const up = s.uptime; $('up').textContent = up >= 86400 ? `${Math.floor(up / 86400)} d ${Math.floor(up % 86400 / 3600)} h` : up >= 3600 ? `${Math.floor(up / 3600)} h ${Math.floor(up % 3600 / 60)} m` : `${Math.max(1, Math.floor(up / 60))} min`;
   $('bat').textContent = s.battery ? `Batteri ${s.battery.percent} % · ${s.battery.status === 'Charging' ? 'laddar' : s.battery.status === 'Full' ? 'fullt' : s.battery.status === 'Discharging' ? 'går på batteri' : s.battery.status}` : 'Inget batteri';
   const dv = $('devs'); dv.replaceChildren();
   if (!s.devices.length) dv.append(el('div', 'muted', 'Inga parade enheter än.'));

@@ -13,7 +13,7 @@ chmod 0755 /usr/libexec/xhu-serverd /usr/libexec/xhu-console /usr/libexec/xhu-fi
 # brandväggen: bara det som behövs i hemnätverket
 firewall-offline-cmd --add-service=xhu-server --add-service=mdns --add-service=ssh
 
-systemctl enable sshd.service avahi-daemon.service firewalld.service xhu-serverd.service xhu-kiosk.service xhu-firstboot.service
+systemctl enable sshd.service avahi-daemon.service firewalld.service xhu-serverd.service xhu-kiosk.service xhu-firstboot.service xhu-hostname.service
 systemctl enable bootc-fetch-apply-updates.timer || true
 systemctl mask sleep.target suspend.target hibernate.target hybrid-sleep.target
 

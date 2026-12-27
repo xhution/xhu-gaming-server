@@ -7,5 +7,9 @@ if ! id xhu >/dev/null 2>&1; then
   echo 'xhu:xhu' | chpasswd
 fi
 passwd -e xhu >/dev/null
+# namnet i nätverket: xhu-server (xhu-server.local), om ingen annan har valts
+case "$(hostnamectl hostname 2>/dev/null || hostname)" in
+  ""|fedora|localhost|localhost.localdomain) hostnamectl set-hostname xhu-server ;;
+esac
 mkdir -p /var/lib/xhu-server
 touch /var/lib/xhu-server/.firstboot-klar

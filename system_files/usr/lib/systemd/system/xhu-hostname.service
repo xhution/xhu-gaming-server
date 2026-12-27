@@ -1,0 +1,11 @@
+[Unit]
+Description=xhu gaming server – namnet i nätverket (xhu-server)
+After=systemd-hostnamed.service
+Before=avahi-daemon.service xhu-serverd.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/bash -c 'case "$(hostnamectl hostname 2>/dev/null)" in ""|fedora|localhost|localhost.localdomain) hostnamectl set-hostname xhu-server ;; esac'
+
+[Install]
+WantedBy=multi-user.target
