@@ -1,4 +1,4 @@
-name: Bygg xhu server-ISO
+name: Bygg xhu server-disk för VMware
 
 on:
   workflow_run:
@@ -12,7 +12,7 @@ permissions:
   packages: read
 
 jobs:
-  iso:
+  vmdk:
     if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
     runs-on: ubuntu-24.04
     steps:
@@ -30,27 +30,26 @@ jobs:
           echo "${{ secrets.GITHUB_TOKEN }}" | sudo podman login ghcr.io -u "${{ github.actor }}" --password-stdin
           sudo podman pull "ghcr.io/${OWNER}/xhu-gaming-server:latest"
 
-      - name: Bygg ISO
+      - name: Bygg VMDK
         run: |
           mkdir -p output
           sudo podman run --rm --privileged --pull=newer \
             --security-opt label=type:unconfined_t \
-            -v ./iso/config.toml:/config.toml:ro \
+            -v ./disk/config.toml:/config.toml:ro \
             -v ./output:/output \
             -v /var/lib/containers/storage:/var/lib/containers/storage \
             quay.io/centos-bootc/bootc-image-builder:latest \
-            --type anaconda-iso --use-librepo=True --rootfs xfs \
+            --type vmdk --rootfs xfs \
             "$IMAGE"
-          sudo find output -name '*.iso' -exec mv {} xhu-gaming-server.iso \;
-          sudo chown "$USER" xhu-gaming-server.iso
-          sha256sum xhu-gaming-server.iso | tee xhu-gaming-server.iso.sha256
-          ls -la xhu-gaming-server.iso
+          sudo find output -name '*.vmdk' -exec mv {} xhu-gaming-server.vmdk \;
+          sudo chown "$USER" xhu-gaming-server.vmdk
+          sha256sum xhu-gaming-server.vmdk | tee xhu-gaming-server.vmdk.sha256
+          ls -la xhu-gaming-server.vmdk
 
       - uses: actions/upload-artifact@v4
         with:
-          name: xhu-gaming-server-iso
+          name: xhu-gaming-server-vmware
           path: |
-            xhu-gaming-server.iso
-            xhu-gaming-server.iso.sha256
+            xhu-gaming-server.vmdk
+            xhu-gaming-server.vmdk.sha256
           retention-days: 14
-          compression-level: 0

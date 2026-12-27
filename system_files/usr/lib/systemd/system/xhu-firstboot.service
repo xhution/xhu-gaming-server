@@ -1,0 +1,11 @@
+[Unit]
+Description=xhu gaming server – första starten (byt det tillfälliga lösenordet)
+ConditionPathExists=!/var/lib/xhu-server/.firstboot-klar
+After=local-fs.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/bash -c 'id xhu >/dev/null 2>&1 && passwd -e xhu; mkdir -p /var/lib/xhu-server && touch /var/lib/xhu-server/.firstboot-klar'
+
+[Install]
+WantedBy=multi-user.target

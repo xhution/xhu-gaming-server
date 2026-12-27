@@ -21,11 +21,13 @@ Första datorn: **MSI GT72 2QE Dominator Pro** – Intel Core i7 (4 kärnor), GT
 **Del 1 klar för test:** systemet, webbsidan och ihopkopplingen med xhu gaming OS.
 
 ## Testa i VMware
-1. Gå till **Actions → Bygg xhu server-ISO** och ladda ner `xhu-gaming-server-iso` från senaste körningen (ett zip med ISO-filen).
-2. Skapa en ny VM: Linux → Fedora 64-bit, 2 processorer, 4 GB RAM, 40 GB disk, nätverk **Bridged** (så den syns i hemnätverket).
-3. Starta från ISO-filen. Installationen frågar efter **disk** och **användare** – välj VM-disken och skapa en användare med administratörsrätt.
-4. Efter omstarten visar skärmen adress och **parningskod**.
+1. Gå till **Actions → Bygg xhu server-disk för VMware** och ladda ner `xhu-gaming-server-vmware` från senaste körningen. Packa upp zip-filen, så får du `xhu-gaming-server.vmdk`.
+2. I VMware: **Create a New Virtual Machine → Custom → I will install the operating system later → Linux, Fedora 64-bit**. Välj 2 processorer, 4 GB RAM och nätverk **Bridged**, så att den syns i hemnätverket.
+3. Vid **Select a Disk**: välj **Use an existing virtual disk** och peka på `xhu-gaming-server.vmdk`. Svara **Keep Existing Format** om VMware frågar.
+4. Starta VM:en. Efter en stund visar skärmen adress och **parningskod**.
 5. På speldatorn: Portal → Hantera xhu → **xhu Server**, skriv koden. I mobilen: öppna adressen och skriv koden där.
+
+Logga in på servern med **Alt+F2**. Användaren är `xhu` och det tillfälliga lösenordet `xhu`. Du måste byta lösenord direkt. SSH tar bara nycklar, så det tillfälliga lösenordet går inte att använda över nätverket.
 
 ## Så fungerar det
 - `xhu-serverd` – webbsida och API på port 8484. Koden byts var 10:e minut och efter varje parning. Fem fel i rad från samma enhet låser parningen i 10 minuter.

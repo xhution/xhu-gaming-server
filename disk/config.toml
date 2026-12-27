@@ -1,0 +1,5 @@
+# Användaren "xhu" med tillfälligt lösenord "xhu". Du måste byta lösenord första gången du loggar in.
+[[customizations.user]]
+name = "xhu"
+password = "xhu"
+groups = ["wheel"]
