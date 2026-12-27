@@ -1,0 +1,20 @@
+[Unit]
+Description=xhu app: xhu AI (Ollama)
+After=network-online.target
+
+[Container]
+ContainerName=xhu-app-ai-ollama
+Image=docker.io/ollama/ollama:latest
+AutoUpdate=registry
+Network=host
+SecurityLabelDisable=true
+Volume=@DATA@/ollama:/root/.ollama
+Environment=OLLAMA_HOST=127.0.0.1:11434
+@GPU@
+
+[Service]
+Restart=always
+TimeoutStartSec=900
+
+[Install]
+WantedBy=multi-user.target

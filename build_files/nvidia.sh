@@ -40,3 +40,24 @@ TOML
 # byggverktygen behövs inte i det färdiga systemet
 dnf5 remove -y kernel-devel akmods || true
 rm -rf /var/cache/akmods /var/log/akmods
+
+# Grafikkortet i appar (xhu AI och mediaservern): NVIDIA Container Toolkit + CDI som skapas vid start
+curl -fsSL https://nvidia.github.io/libnvidia-container/stable/rpm/nvidia-container-toolkit.repo -o /etc/yum.repos.d/nvidia-container-toolkit.repo
+dnf5 install -y nvidia-container-toolkit || echo "VARNING: nvidia-container-toolkit saknas – apparna kör utan grafikkort"
+cat > /usr/lib/systemd/system/xhu-nvidia-cdi.service <<'UNIT'
+[Unit]
+Description=xhu gaming server – gör grafikkortet tillgängligt för appar (CDI)
+After=systemd-modules-load.service
+Before=xhu-serverd.service
+ConditionPathExists=/usr/bin/nvidia-ctk
+
+[Service]
+Type=oneshot
+ExecStartPre=-/usr/bin/nvidia-smi -L
+ExecStart=/usr/bin/nvidia-ctk cdi generate --output=/etc/cdi/nvidia.yaml
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+systemctl enable xhu-nvidia-cdi.service || true

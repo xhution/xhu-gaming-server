@@ -1,0 +1,24 @@
+[Unit]
+Description=xhu app: xhu AI (webbsidan)
+After=xhu-app-ai-ollama.service
+Requires=xhu-app-ai-ollama.service
+
+[Container]
+ContainerName=xhu-app-ai-webui
+Image=ghcr.io/open-webui/open-webui:main
+AutoUpdate=registry
+Network=host
+SecurityLabelDisable=true
+Volume=@DATA@/webui:/app/backend/data
+Environment=PORT=3000
+Environment=OLLAMA_BASE_URL=http://127.0.0.1:11434
+Environment=WEBUI_NAME=xhu AI
+Environment=ANONYMIZED_TELEMETRY=false
+Environment=DO_NOT_TRACK=true
+
+[Service]
+Restart=always
+TimeoutStartSec=900
+
+[Install]
+WantedBy=multi-user.target

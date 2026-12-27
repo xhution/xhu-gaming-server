@@ -1,0 +1,20 @@
+[Unit]
+Description=xhu app: CS2-server
+After=network-online.target
+
+[Container]
+ContainerName=xhu-app-cs2
+Image=docker.io/joedwards32/cs2:latest
+AutoUpdate=registry
+Network=host
+SecurityLabelDisable=true
+Volume=@DATA@/server:/home/steam/cs2-dedicated
+EnvironmentFile=@ENV@
+
+[Service]
+Restart=always
+TimeoutStartSec=900
+TimeoutStopSec=60
+
+[Install]
+WantedBy=multi-user.target

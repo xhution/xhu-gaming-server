@@ -1,0 +1,15 @@
+{
+  "id": "ai",
+  "name": "xhu AI",
+  "desc": "AI-chatt som alltid är igång – i mobilen och på datorn, även när speldatorn är avstängd. (Ollama + Open WebUI)",
+  "port": 3000,
+  "open": "http://{host}:3000",
+  "ports": ["3000/tcp"],
+  "min_free_gb": 15,
+  "data": ["ollama", "webui"],
+  "note": "Första gången du öppnar den skapar du ett konto – det första kontot blir administratör. Modellen laddas ner efter starten.",
+  "settings": [
+    {"key": "MODEL", "label": "AI-modell", "default": "llama3.2:3b",
+     "choices": {"llama3.2:3b": "Llama 3.2 3B (snabb, 2 GB)", "qwen2.5:7b": "Qwen 2.5 7B (smartare, 5 GB)", "gemma2:2b": "Gemma 2 2B (minst, 1.6 GB)"}}
+  ]
+}

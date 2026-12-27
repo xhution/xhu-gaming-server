@@ -46,3 +46,17 @@ footer{text-align:center;padding:18px 0 calc(18px + env(safe-area-inset-bottom))
 button.danger{background:#2a1212;border-color:#5a2020;color:#ffb3b3}
 button.small{padding:6px 12px;font-size:13px;border-radius:9px}
 button.lime{background:var(--lime);color:#000;border:0}
+.app{padding:14px 0;border-top:1px solid #1d1d1d}
+.app:first-child{border-top:0}
+.app h3{margin:0;font-size:16px;display:flex;align-items:center;gap:8px}
+.app p{margin:4px 0 10px;color:var(--muted);font-size:13px}
+.st{font-size:11px;font-weight:700;border-radius:7px;padding:2px 8px;background:#1d1d1d;color:#aaa}
+.st.på{background:#1d2608;color:var(--lime)}.st.fel{background:#2a1212;color:#ff9d9d}.st.pågår,.st.startar{background:#2a2208;color:#ffd666}
+.btns{display:flex;flex-wrap:wrap;gap:8px}
+.btns a,.btns button{flex:1 1 auto;text-align:center;text-decoration:none;font-weight:700;border-radius:10px;padding:10px 12px;font-size:14px;border:1px solid #2c2c2c;background:#1b1b1b;color:#fff}
+.btns a.lime,.btns button.lime{background:var(--lime);color:#000;border:0}
+.form{display:flex;flex-direction:column;gap:8px;margin:6px 0 10px}
+.form label{font-size:13px;color:#bbb}
+.form input,.form select{background:#0f0f0f;border:1px solid #2c2c2c;border-radius:10px;color:#fff;padding:10px 12px;font:inherit;font-size:15px}
+.form small{color:var(--muted);font-size:12px}
+.job{color:#ffd666;font-size:13px;margin:0 0 8px}

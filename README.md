@@ -37,6 +37,17 @@ Installationen använder `bootc install to-disk`. Hela disken raderas. USB-stick
 
 Logga in på servern med **Alt+F2**. Användaren är `xhu` och det tillfälliga lösenordet `xhu`. Du måste byta lösenord direkt. SSH tar bara nycklar, så det tillfälliga lösenordet går inte att använda över nätverket.
 
+## Appar
+Slå på appar från **xhu Server** på speldatorn eller från webbsidan i mobilen. Varje app körs i en egen container (podman/Quadlet) och uppdateras automatiskt. Datan sparas i `/var/srv/xhu/Appar/<app>` och finns kvar om du tar bort appen, om du inte väljer att ta bort den också.
+
+| App | Vad | Port |
+|---|---|---|
+| **Mediaserver** (Jellyfin) | Filmer, musik, klipp och inspelningar från `Filer` i TV:n och mobilen | 8096 |
+| **CS2-server** | Din egen Counter-Strike 2-server dygnet runt. Spelläge, karta, lösenord och Steam-token ställs in i appen. Behöver 65 GB. | 27015 |
+| **xhu AI** (Ollama + Open WebUI) | AI-chatt som alltid är igång. Använder grafikkortet i NVIDIA-versionen. | 3000 |
+
+Brandväggen öppnar appens portar bara när appen är på.
+
 ## Så fungerar det
 **Kontakten med xhu gaming OS sköter sig själv:**
 - Servern har en fast identitet. Byter den IP-adress hittar speldatorn den igen automatiskt.

@@ -1,0 +1,22 @@
+[Unit]
+Description=xhu app: Mediaserver (Jellyfin)
+After=network-online.target
+
+[Container]
+ContainerName=xhu-app-media
+Image=docker.io/jellyfin/jellyfin:latest
+AutoUpdate=registry
+Network=host
+SecurityLabelDisable=true
+Volume=@DATA@/config:/config
+Volume=@DATA@/cache:/cache
+Volume=/var/srv/xhu/Filer:/media:ro
+Environment=JELLYFIN_PublishedServerUrl=http://xhu-server.local:8096
+@GPU@
+
+[Service]
+Restart=always
+TimeoutStartSec=900
+
+[Install]
+WantedBy=multi-user.target

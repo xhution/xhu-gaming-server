@@ -14,6 +14,8 @@ Webbsida och API på port 8484 i hemnätverket:
   GET  /api/update       finns det en uppdatering? (kräver token)
   POST /api/admin        {"action": "rename"|"update"|"reboot"|"poweroff", ...} (kräver token)
   POST /api/wake         {"id": "..."} väcker en parad dator med Wake-on-LAN (kräver token)
+  GET  /api/apps         appar på servern och deras läge (kräver token)
+  POST /api/apps         {"id", "action": install|on|off|remove|settings, "settings": {...}} (kräver token)
 
 Port 8484 = vanlig HTTP (webbsidan i mobilen). Port 8443 = krypterat (TLS) för xhu gaming OS,
 som kommer ihåg serverns certifikat (fingeravtryck) från parningen och vägrar prata med någon annan.
@@ -38,7 +40,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.4.0"
+VERSION = "0.5.0"
 PORT = int(os.environ.get("XHU_SERVER_PORT", "8484"))
 TLS_PORT = int(os.environ.get("XHU_SERVER_TLS_PORT", "8443"))
 SSH_PORT = int(os.environ.get("XHU_SERVER_SSH_PORT", "22"))
@@ -84,7 +86,7 @@ def now():
 
 
 def write_private(path, text):
-    os.makedirs(os.path.dirname(path), exist_ok=True)
+    os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
     tmp = path + ".tmp"
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as f:
@@ -297,6 +299,214 @@ def wake(macs):
     return sent
 
 
+# ---------- appar (podman-containrar via Quadlet) ----------
+APP_CAT = os.environ.get("XHU_SERVER_APPS", "/usr/share/xhu-server/apps")
+APP_STATE = os.path.join(STATE, "apps")
+APP_DATA = os.environ.get("XHU_SERVER_APP_DATA", "/var/srv/xhu/Appar")
+QUADLET_DIR = os.environ.get("XHU_SERVER_QUADLET", "/etc/containers/systemd")
+DRY = os.environ.get("XHU_SERVER_DRY") == "1"
+app_jobs = {}            # id -> text om något pågår
+CS2_MODES = {"casual": ("0", "0", ""), "competitive": ("0", "1", ""), "wingman": ("0", "2", ""),
+             "deathmatch": ("1", "2", ""),
+             "practice": ("0", "0", "+sv_cheats 1 +sv_infinite_ammo 1 +mp_buy_anywhere 1 +mp_buytime 9999 "
+                                    "+mp_freezetime 0 +mp_roundtime 60 +mp_maxmoney 60000 +mp_startmoney 60000")}
+
+
+def sh(cmd, timeout=120):
+    if DRY:
+        print("DRY:", " ".join(cmd), flush=True)
+        return 0, ""
+    return run(cmd, timeout)
+
+
+def catalog():
+    out = {}
+    try:
+        names = sorted(os.listdir(APP_CAT))
+    except OSError:
+        return out
+    for n in names:
+        try:
+            a = json.load(open(os.path.join(APP_CAT, n, "app.json"), encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if a.get("id") == n and re.fullmatch(r"[a-z0-9]{1,16}", n):
+            a["units"] = sorted(f for f in os.listdir(os.path.join(APP_CAT, n)) if f.endswith(".container"))
+            out[n] = a
+    return out
+
+
+def app_settings(aid):
+    try:
+        return json.load(open(os.path.join(APP_STATE, aid, "settings.json"), encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def app_is_on(a):
+    return all(os.path.exists(os.path.join(QUADLET_DIR, u)) for u in a["units"])
+
+
+def unit_active(u):
+    rc, out = run(["systemctl", "is-active", u.replace(".container", ".service")], 5)
+    return (out.splitlines() or [""])[0].strip()
+
+
+def gpu_line():
+    return "AddDevice=nvidia.com/gpu=all" if os.path.exists("/etc/cdi/nvidia.yaml") or os.path.exists("/var/run/cdi/nvidia.yaml") else ""
+
+
+def env_for(a, st):
+    env = {k: v for k, v in st.items() if not k.startswith("_")}
+    if a["id"] == "cs2":
+        gt, gm, extra = CS2_MODES.get(env.pop("MODE", "casual"), CS2_MODES["casual"])
+        env.update(CS2_GAMETYPE=gt, CS2_GAMEMODE=gm, CS2_ADDITIONAL_ARGS=extra,
+                   CS2_RCONPW=st.get("_rcon", ""), CS2_LAN="0" if env.get("SRCDS_TOKEN") else "1",
+                   CS2_CHEATS="1" if st.get("MODE") == "practice" else "0")
+    if a["id"] == "ai":
+        env.pop("MODEL", None)
+    return env
+
+
+def render_app(a, st):
+    """Skriv appens färdiga Quadlet-filer och miljöfil i /var/lib/xhu-server/apps/<id>/."""
+    d = os.path.join(APP_STATE, a["id"])
+    os.makedirs(d, mode=0o700, exist_ok=True)
+    envf = os.path.join(d, "app.env")
+    lines = []
+    for k, v in env_for(a, st).items():
+        v = str(v).replace("\n", " ").replace("\r", " ")
+        lines.append(f"{k}={v}")
+    write_private(envf, "\n".join(lines) + "\n")
+    for u in a["units"]:
+        tpl = open(os.path.join(APP_CAT, a["id"], u), encoding="utf-8").read()
+        txt = tpl.replace("@DATA@", os.path.join(APP_DATA, a["id"])).replace("@ENV@", envf).replace("@GPU@", gpu_line())
+        write_private(os.path.join(d, u), txt)
+    for sub in a.get("data", []):
+        p = os.path.join(APP_DATA, a["id"], sub)
+        os.makedirs(p, exist_ok=True)
+        if a.get("data_owner") is not None and not DRY:
+            try:
+                os.chown(p, a["data_owner"], a["data_owner"])
+            except OSError:
+                pass
+
+
+def firewall(a, add):
+    for port in a.get("ports", []):
+        for perm in ([], ["--permanent"]):
+            sh(["firewall-cmd", *perm, ("--add-port=" if add else "--remove-port=") + port], 20)
+
+
+def app_on(a):
+    d = os.path.join(APP_STATE, a["id"])
+    os.makedirs(QUADLET_DIR, exist_ok=True)
+    for u in a["units"]:
+        txt = open(os.path.join(d, u), encoding="utf-8").read()
+        with open(os.path.join(QUADLET_DIR, u), "w", encoding="utf-8") as f:
+            f.write(txt)
+    firewall(a, True)
+    sh(["systemctl", "daemon-reload"], 60)
+    for u in a["units"]:
+        img = re.search(r"^Image=(\S+)", open(os.path.join(d, u), encoding="utf-8").read(), re.M)
+        if img:
+            app_jobs[a["id"]] = f"Hämtar {img.group(1).split('/')[-1]} …"
+            rc, out = sh(["podman", "pull", img.group(1)], 3600)
+            if rc != 0:
+                raise RuntimeError("Kunde inte hämta appen: " + (out.splitlines() or [""])[-1][:160])
+    app_jobs[a["id"]] = "Startar …"
+    for u in a["units"]:
+        rc, out = sh(["systemctl", "start", u.replace(".container", ".service")], 900)
+        if rc != 0:
+            raise RuntimeError("Kunde inte starta: " + (out.splitlines() or [""])[-1][:160])
+    if a["id"] == "ai":
+        model = (app_settings("ai") or {}).get("MODEL", "llama3.2:3b")
+        app_jobs["ai"] = f"Laddar ner AI-modellen {model} …"
+        time.sleep(3)
+        rc, out = sh(["podman", "exec", "xhu-app-ai-ollama", "ollama", "pull", model], 3600)
+        if rc != 0:
+            add_event("warn", "AI-modellen kunde inte laddas ner", (out.splitlines() or [""])[-1][:160])
+
+
+def app_off(a):
+    for u in reversed(a["units"]):
+        sh(["systemctl", "stop", u.replace(".container", ".service")], 120)
+        try:
+            os.remove(os.path.join(QUADLET_DIR, u))
+        except OSError:
+            pass
+    sh(["systemctl", "daemon-reload"], 60)
+    firewall(a, False)
+
+
+def app_job(aid, action, settings=None, delete_data=False):
+    a = catalog().get(aid)
+    try:
+        if action in ("install", "settings"):
+            st = app_settings(aid) or {}
+            for s_ in a.get("settings", []):
+                k = s_["key"]
+                if settings and k in settings:
+                    v = str(settings[k])[:200]
+                    if s_.get("choices") and v not in s_["choices"]:
+                        continue
+                    if s_.get("secret") and v == "••••••":
+                        continue          # oförändrat hemligt fält
+                    st[k] = v
+                st.setdefault(k, s_.get("default", ""))
+            st.setdefault("_rcon", secrets.token_urlsafe(12))
+            write_private(os.path.join(APP_STATE, aid, "settings.json"), json.dumps(st, ensure_ascii=False))
+            render_app(a, st)
+            if action == "install" or app_is_on(a):
+                if app_is_on(a):
+                    app_off(a)
+                app_on(a)
+            add_event("app", f"{a['name']} är igång" if action == "install" else f"{a['name']}: inställningarna sparade", a.get("note", "") if action == "install" else "")
+        elif action == "on":
+            render_app(a, app_settings(aid) or {})
+            app_on(a)
+            add_event("app", f"{a['name']} är på", "")
+        elif action == "off":
+            app_off(a)
+            add_event("app", f"{a['name']} är avstängd", "")
+        elif action == "remove":
+            app_off(a)
+            d = os.path.join(APP_STATE, aid)
+            if os.path.isdir(d):
+                shutil.rmtree(d)
+            data = os.path.join(APP_DATA, aid)
+            if delete_data and os.path.isdir(data) and os.path.dirname(os.path.realpath(data)) == os.path.realpath(APP_DATA):
+                shutil.rmtree(data)
+            add_event("app", f"{a['name']} är borttagen", "Datan finns kvar i Appar/" + aid + "." if not delete_data else "")
+    except Exception as e:  # noqa: BLE001
+        add_event("warn", f"{a['name']}: det gick inte", str(e)[:200])
+    finally:
+        app_jobs.pop(aid, None)
+
+
+def apps_list(host):
+    res = []
+    for aid, a in catalog().items():
+        st = app_settings(aid)
+        installed = st is not None
+        on = installed and app_is_on(a)
+        state = "pågår" if aid in app_jobs else ("av" if not installed else "på" if on else "pausad")
+        running = None
+        if on and aid not in app_jobs:
+            acts = [unit_active(u) for u in a["units"]]
+            running = all(x == "active" for x in acts)
+            if not running:
+                state = "startar" if any(x in ("activating", "reloading") for x in acts) else "fel"
+        settings_out = []
+        for s_ in a.get("settings", []):
+            v = (st or {}).get(s_["key"], s_.get("default", ""))
+            settings_out.append({**s_, "value": "••••••" if s_.get("secret") and v else v})
+        res.append({"id": aid, "name": a["name"], "desc": a["desc"], "state": state, "job": app_jobs.get(aid),
+                    "open": a.get("open", "").replace("{host}", host), "note": a.get("note", ""),
+                    "min_free_gb": a.get("min_free_gb", 0), "settings": settings_out, "installed": installed})
+    return res
+
+
 # ---------- felsökning ----------
 def doctor():
     checks = []
@@ -338,6 +548,10 @@ def doctor():
     t = temps()
     if t is not None:
         add("ok" if t < 85 else "warn", f"Temperatur {t} °C", "" if t < 85 else "Rensa fläktarna och ställ datorn så att luften kommer fram.")
+    for a in apps_list("localhost"):
+        if a["installed"]:
+            add("ok" if a["state"] in ("på", "pausad", "pågår") else "fail", f"Appen {a['name']}: {a['state']}",
+                "" if a["state"] in ("på", "pausad", "pågår") else f"Stäng av och slå på appen igen. Logg: journalctl -u xhu-app-{a['id']}*")
     keys = sum(1 for d in load_devices() if d.get("ssh_key"))
     add("ok", f"{len(load_devices())} parade enheter, {keys} med filåtkomst")
     return checks
@@ -552,6 +766,13 @@ class H(BaseHTTPRequestHandler):
             st["events"] = list(events)[-6:]
             st["hostname"] = socket.gethostname()
             return self.send(200, st)
+        if path == "/api/apps":
+            if not find_device(self.token()):
+                return self.send(401, {"error": "inte parad"})
+            host = (self.headers.get("Host") or "xhu-server.local").split(":")[0]
+            if host in ("127.0.0.1", "localhost"):
+                host = (ips() or ["127.0.0.1"])[0]
+            return self.send(200, {"apps": apps_list(host)})
         if path == "/api/doctor":
             if not find_device(self.token()):
                 return self.send(401, {"error": "inte parad"})
@@ -662,6 +883,30 @@ class H(BaseHTTPRequestHandler):
                 threading.Thread(target=power, args=(act,), daemon=True).start()
                 return self.send(200, {"ok": True})
             return self.send(400, {"error": "Okänd åtgärd"})
+        if path == "/api/apps":
+            d = find_device(self.token())
+            if not d:
+                return self.send(401, {"error": "inte parad"})
+            aid, act = str(data.get("id", "")), str(data.get("action", ""))
+            a = catalog().get(aid)
+            if not a or act not in ("install", "on", "off", "remove", "settings"):
+                return self.send(400, {"error": "Okänd app eller åtgärd"})
+            if aid in app_jobs:
+                return self.send(409, {"error": "Appen håller redan på med något"})
+            if act == "install":
+                free = min((x["free"] for x in disks()), default=0) if disks() else 0
+                try:
+                    free = shutil.disk_usage(APP_DATA if os.path.isdir(APP_DATA) else "/var").free
+                except OSError:
+                    pass
+                if free < a.get("min_free_gb", 0) * 2**30:
+                    return self.send(400, {"error": f"{a['name']} behöver minst {a['min_free_gb']} GB ledigt, "
+                                                    f"det finns {free // 2**30} GB."})
+            app_jobs[aid] = {"install": "Installerar …", "on": "Slår på …", "off": "Stänger av …",
+                             "remove": "Tar bort …", "settings": "Sparar …"}[act]
+            threading.Thread(target=app_job, args=(aid, act, data.get("settings") or {}, bool(data.get("delete_data"))),
+                             daemon=True).start()
+            return self.send(200, {"ok": True})
         if path == "/api/wake":
             d = find_device(self.token())
             if not d:

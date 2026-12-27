@@ -92,6 +92,63 @@ $('pairform').addEventListener('submit', async (e) => {
   } catch { msg.className = 'err'; msg.textContent = 'Når inte servern'; }
 });
 
+let openForm = null;
+async function loadApps() {
+  if (!token) return;
+  const r = await api('/api/apps'); if (!r.ok) return;
+  const box = $('apps');
+  if (openForm && box.querySelector('.form')) return;   // skriv inte över ett formulär du fyller i
+  box.replaceChildren();
+  for (const a of r.j.apps) {
+    const w = el('div', 'app');
+    const h = el('h3', null, a.name); h.append(el('span', 'st ' + a.state, a.state)); w.append(h, el('p', null, a.desc));
+    if (a.job) w.append(el('div', 'job', a.job));
+    const b = el('div', 'btns');
+    const btn = (t, cls, fn) => { const x = el('button', cls, t); x.addEventListener('click', fn); b.append(x); return x; };
+    if (!a.installed) btn('Installera', 'lime', () => showForm(w, a, 'install'));
+    else {
+      if (a.state === 'på' && a.open && a.open.startsWith('http')) { const l = el('a', 'lime', 'Öppna'); l.href = a.open; l.target = '_blank'; l.rel = 'noopener'; b.append(l); }
+      if (a.state === 'på' && a.open && a.open.startsWith('steam:')) b.append(el('span', 'muted', 'Anslut i CS2: connect ' + a.open.replace('steam://connect/', '')));
+      if (a.settings.length) btn('Inställningar', '', () => showForm(w, a, 'settings'));
+      if (a.state === 'pausad') btn('Slå på', 'lime', () => act(a.id, 'on'));
+      else if (!a.job) btn('Stäng av', '', () => act(a.id, 'off'));
+      btn('Ta bort', '', async () => {
+        if (!confirm(`Ta bort ${a.name}? Inställningarna försvinner.`)) return;
+        const del = confirm('Ta bort appens data också (t.ex. nedladdade filer och konton)? Avbryt = behåll datan.');
+        act(a.id, 'remove', { delete_data: del });
+      });
+    }
+    if (!a.job) w.append(b);
+    box.append(w);
+  }
+}
+function showForm(w, a, action) {
+  openForm = a.id;
+  const f = el('div', 'form');
+  if (a.note && action === 'install') f.append(el('small', null, a.note));
+  if (a.min_free_gb > 5 && action === 'install') f.append(el('small', null, `Behöver minst ${a.min_free_gb} GB ledigt.`));
+  const inputs = {};
+  for (const s of a.settings) {
+    f.append(el('label', null, s.label));
+    let inp;
+    if (s.choices) { inp = el('select'); for (const [k, v] of Object.entries(s.choices)) { const o = el('option', null, v); o.value = k; if (k === s.value) o.selected = true; inp.append(o); } }
+    else { inp = el('input'); inp.value = s.value || ''; if (s.secret) inp.type = 'password'; }
+    inputs[s.key] = inp; f.append(inp);
+    if (s.help) f.append(el('small', null, s.help));
+  }
+  const b = el('div', 'btns');
+  const ok = el('button', 'lime', action === 'install' ? 'Installera' : 'Spara'); const no = el('button', null, 'Avbryt');
+  ok.addEventListener('click', () => { const v = {}; for (const [k, i] of Object.entries(inputs)) v[k] = i.value; openForm = null; act(a.id, action, { settings: v }); });
+  no.addEventListener('click', () => { openForm = null; loadApps(); });
+  b.append(ok, no); f.append(b);
+  w.querySelector('.btns') && w.querySelector('.btns').remove(); w.append(f);
+}
+async function act(id, action, extra = {}) {
+  const r = await api('/api/apps', { method: 'POST', body: JSON.stringify({ id, action, ...extra }) });
+  if (!r.ok) alert(r.j.error || 'Det gick inte');
+  setTimeout(loadApps, 400);
+}
+
 function ctrlMsg(t, err) { const m = $('ctrlmsg'); m.className = err ? 'err' : 'muted'; m.textContent = t; }
 async function admin(action, extra = {}) {
   const r = await api('/api/admin', { method: 'POST', body: JSON.stringify({ action, ...extra }) });
@@ -127,3 +184,4 @@ $('logout').addEventListener('click', async () => {
 
 api('/api/info').then((r) => { $('ver').textContent = r.j.version || ''; }).catch(() => {});
 refresh(); setInterval(refresh, 5000); setTimeout(() => token && checkUpdate(false), 800);
+setTimeout(loadApps, 600); setInterval(loadApps, 4000);
