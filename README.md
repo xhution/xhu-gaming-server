@@ -30,6 +30,13 @@ Första datorn: **MSI GT72 2QE Dominator Pro** – Intel Core i7 (4 kärnor), GT
 Logga in på servern med **Alt+F2**. Användaren är `xhu` och det tillfälliga lösenordet `xhu`. Du måste byta lösenord direkt. SSH tar bara nycklar, så det tillfälliga lösenordet går inte att använda över nätverket.
 
 ## Så fungerar det
+**Kontakten med xhu gaming OS sköter sig själv:**
+- Servern har en fast identitet. Byter den IP-adress hittar speldatorn den igen automatiskt.
+- Speldatorn hittar servern på tre sätt: mDNS, namnet `xhu-server.local` och, om inget annat fungerar, en snabb sökning i hemnätverket (ungefär 1 sekund).
+- Bakgrundstjänsten `xhu-server-link` på speldatorn skickar ett hjärtslag var 10:e sekund. Du får ett besked om servern inte svarar på 90 sekunder och när den är tillbaka.
+- När en ny server dyker upp i nätverket frågar xhu OS själv om du vill para ihop.
+- Servern vet vilka datorer som är igång (● på skärmen) och sparar deras nätverkskort, så att den senare kan väcka speldatorn.
+
 - `xhu-serverd` – webbsida och API på port 8484. Koden byts var 10:e minut och efter varje parning. Fem fel i rad från samma enhet låser parningen i 10 minuter.
 - `xhu-console` – serverns skärm (tty1) med adress, kod och status. Inloggning på **Alt+F2**.
 - Servern syns i nätverket som `xhu-server.local` och annonserar `_xhu-server._tcp` (mDNS).

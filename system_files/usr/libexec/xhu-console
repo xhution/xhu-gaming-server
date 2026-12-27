@@ -75,7 +75,9 @@ def screen():
         lines.append(f"  {G}Skriv koden i xhu Portal → xhu Server på speldatorn, eller på webbsidan i mobilen.{R}")
     devs = devices()
     lines.append("")
-    lines.append(f"  {G}Parade enheter{R} {W}{len(devs)}{R}" + (": " + ", ".join(d.get("name", "?") for d in devs[:4]) if devs else ""))
+    online = [d for d in devs if time.time() - d.get("seen", 0) < 40]
+    lines.append(f"  {G}Parade enheter{R} {W}{len(devs)}{R}" + (": " + ", ".join(
+        (f"{L}● {R}" if d in online else f"{G}○ {R}") + d.get("name", "?") for d in devs[:5]) if devs else ""))
     try:
         u = shutil.disk_usage("/sysroot" if os.path.isdir("/sysroot") else "/")
         lines.append(f"  {G}Disk{R}        {human(u.free)} ledigt av {human(u.total)}")

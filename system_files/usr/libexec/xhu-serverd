@@ -7,6 +7,7 @@ Webbsida och API på port 8484 i hemnätverket:
   POST /api/pair         {"code": "123456", "device": "Joachims PC"} -> {"token": ...}
   GET  /api/status       CPU, minne, diskar, temperatur, grafikkort, enheter (kräver token)
   POST /api/unpair       {"id": "..."} tar bort en parad enhet (kräver token)
+  POST /api/hello        hjärtslag från xhu gaming OS: namn, MAC-adresser, IP (kräver token)
 
 Parningskoden (6 siffror) visas på serverns skärm och byts var 10:e minut och efter varje lyckad parning.
 Fel kod för ofta låser parningen en stund. Tokens sparas bara som SHA-256-hash.
@@ -25,7 +26,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 PORT = int(os.environ.get("XHU_SERVER_PORT", "8484"))
 STATE = os.environ.get("XHU_SERVER_STATE", "/var/lib/xhu-server")
 RUN = os.environ.get("XHU_SERVER_RUN", "/run/xhu-server")
@@ -90,6 +91,20 @@ def find_device(tok):
         if hmac.compare_digest(d.get("hash", ""), h):
             return d
     return None
+
+
+def server_id():
+    """Serverns fasta identitet – samma även om IP-adressen ändras."""
+    p = os.path.join(STATE, "id")
+    try:
+        v = open(p, encoding="utf-8").read().strip()
+        if re.fullmatch(r"[0-9a-f]{16}", v):
+            return v
+    except OSError:
+        pass
+    v = secrets.token_hex(8)
+    write_private(p, v)
+    return v
 
 
 def server_name():
@@ -206,7 +221,8 @@ def status():
         "name": server_name(), "version": VERSION, "kernel": platform.release(), "uptime": uptime(),
         "cpu": cpu_percent(), "load": os.getloadavg()[0], "cores": os.cpu_count(), "mem": meminfo(),
         "disks": disks(), "temp": temps(), "gpu": gpu(), "battery": battery(), "ips": ips(),
-        "devices": [{k: d[k] for k in ("id", "name", "paired", "seen") if k in d} for d in load_devices()],
+        "id": server_id(),
+        "devices": [{k: d[k] for k in ("id", "name", "paired", "seen", "host", "ip", "os") if k in d} for d in load_devices()],
     }
 
 
@@ -273,7 +289,7 @@ class H(BaseHTTPRequestHandler):
         path = self.path.split("?", 1)[0]
         if path == "/api/info":
             return self.send(200, {"name": server_name(), "version": VERSION, "kind": "xhu-gaming-server",
-                                   "paired": bool(load_devices())})
+                                   "id": server_id(), "paired": bool(load_devices())})
         if path == "/api/status":
             d = find_device(self.token())
             if not d:
@@ -319,7 +335,27 @@ class H(BaseHTTPRequestHandler):
                 devs.append(dev)
                 save_devices(devs)
                 new_code()   # en kod går bara att använda en gång
-            return self.send(200, {"token": tok, "id": dev["id"], "name": server_name()})
+            return self.send(200, {"token": tok, "id": dev["id"], "name": server_name(), "server_id": server_id()})
+        if path == "/api/hello":
+            d = find_device(self.token())
+            if not d:
+                return self.send(401, {"error": "inte parad"})
+            mac_re = re.compile(r"^[0-9a-f]{2}(:[0-9a-f]{2}){5}$")
+            info = {
+                "host": re.sub(r"[^\w.\-]", "", str(data.get("host", "")))[:64],
+                "macs": [m for m in (str(x).lower() for x in data.get("macs", [])[:8]) if mac_re.match(m)],
+                "ip": ip,
+                "os": re.sub(r"[^\w .\-]", "", str(data.get("os", "")))[:40],
+            }
+            with lock:
+                devs = load_devices()
+                for x in devs:
+                    if x.get("id") == d.get("id"):
+                        x.update(info)
+                        x["seen"] = int(now())
+                save_devices(devs)
+            return self.send(200, {"ok": True, "id": server_id(), "name": server_name(), "version": VERSION,
+                                   "time": int(now())})
         if path == "/api/unpair":
             d = find_device(self.token())
             if not d:
@@ -342,6 +378,7 @@ def code_loop():
 def main():
     os.makedirs(STATE, exist_ok=True)
     os.chmod(STATE, 0o700)
+    server_id()
     with lock:
         new_code()
     threading.Thread(target=code_loop, daemon=True).start()
