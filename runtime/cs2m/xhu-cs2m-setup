@@ -1,0 +1,40 @@
+#!/usr/bin/bash
+# Körs vid varje start av containern:
+#  1. hämtar/uppdaterar CS2 Manager från ditt privata repo (nyckeln skickas bara som en header, sparas aldrig i git)
+#  2. första gången: kör "cs2manager.sh install" med svaren från appens inställningar
+#  3. annars: byter profil om du har ändrat den
+set -euo pipefail
+REPO="${CS2M_REPO:-xhution/cs2-manager}"
+DIR=/opt/cs2-manager
+STATUS=/var/lib/cs2m/xhu-status
+say() { echo "$*"; echo "$*" > "$STATUS"; }
+auth=(-c "http.extraHeader=Authorization: Bearer ${GH_TOKEN:-}")
+
+if [ -z "${GH_TOKEN:-}" ]; then say "FEL: GitHub-nyckel saknas – fyll i den i appens inställningar."; exit 1; fi
+if [ -d "$DIR/.git" ]; then
+  say "Uppdaterar CS2 Manager …"
+  git "${auth[@]}" -C "$DIR" pull --ff-only -q || say "Kunde inte uppdatera CS2 Manager – kör vidare med den version som finns."
+else
+  say "Hämtar CS2 Manager från $REPO …"
+  rm -rf "$DIR.tmp"
+  git "${auth[@]}" clone -q --depth 1 "https://github.com/$REPO.git" "$DIR.tmp" || { say "FEL: kunde inte hämta $REPO – kolla GitHub-nyckeln."; exit 1; }
+  mv "$DIR.tmp" "$DIR"
+fi
+M="$DIR/linux/cs2manager.sh"
+[ -f "$M" ] || { say "FEL: hittar inte linux/cs2manager.sh i repot."; exit 1; }
+
+if [ ! -s /var/lib/cs2m/cs2manager.conf ]; then
+  say "Installerar CS2 (cirka 60 GB första gången – kan ta en timme) …"
+  # svaren på frågorna: servernamn, GSLT, profil, installera SSH (nej – servern har redan SSH)
+  printf '%s\n%s\n%s\nn\n' "${NAME:-xhu gaming}" "${GSLT:-}" "${PROFILE:-competitive}" | \
+    PORT="${PORT:-27015}" MAXP="${MAXP:-16}" bash "$M" install
+  say "Klart"
+else
+  # ändrade inställningar från xhu
+  sed -i -E "s/^MAXP=.*/MAXP=${MAXP:-16}/; s/^GSLT=.*/GSLT=${GSLT:-}/; s/^PORT=.*/PORT=${PORT:-27015}/" /var/lib/cs2m/cs2manager.conf
+  grep -q '^SERVERNAME=' /var/lib/cs2m/cs2manager.conf && \
+    sed -i -E "s/^SERVERNAME=.*/SERVERNAME=\"${NAME//\//\\/}\"/" /var/lib/cs2m/cs2manager.conf
+  cur=$(grep -E '^PROFILE=' /var/lib/cs2m/cs2manager.conf | cut -d= -f2 || true)
+  if [ -n "${PROFILE:-}" ] && [ "$PROFILE" != "$cur" ]; then bash "$M" profile "$PROFILE" || true; fi
+  say "Klart"
+fi

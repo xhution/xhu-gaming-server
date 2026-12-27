@@ -1,0 +1,4 @@
+#!/bin/sh
+# xhu gaming server sköter brandväggen. Det här låtsas bara vara ufw.
+echo "ufw (xhu): $*"
+exit 0

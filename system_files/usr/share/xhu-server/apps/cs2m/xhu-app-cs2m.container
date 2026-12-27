@@ -1,0 +1,23 @@
+[Unit]
+Description=xhu app: ditt CS2 Manager
+After=network-online.target
+
+[Container]
+ContainerName=xhu-app-cs2m
+Image=ghcr.io/xhution/xhu-cs2m-runtime:latest
+AutoUpdate=registry
+Network=host
+SecurityLabelDisable=true
+Volume=@DATA@/home:/home/cs2
+Volume=@DATA@/state:/var/lib/cs2m
+Volume=@DATA@/manager:/opt/cs2-manager
+Volume=@ENV@:/run/xhu/cs2m.env:ro
+PodmanArgs=--systemd=always
+
+[Service]
+Restart=always
+TimeoutStartSec=900
+TimeoutStopSec=90
+
+[Install]
+WantedBy=multi-user.target

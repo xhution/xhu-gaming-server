@@ -36,3 +36,15 @@ jobs:
         run: |
           echo "${{ secrets.GITHUB_TOKEN }}" | sudo podman login ghcr.io -u "${{ github.actor }}" --password-stdin
           sudo podman push "$IMAGE"
+
+  cs2m-runtime:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Bygg och ladda upp cs2m-runtime (Ubuntu + systemd för ditt CS2 Manager, utan dess kod)
+        run: |
+          OWNER="$(echo '${{ github.repository_owner }}' | tr '[:upper:]' '[:lower:]')"
+          IMG="ghcr.io/${OWNER}/xhu-cs2m-runtime:latest"
+          sudo podman build --pull=newer -t "$IMG" runtime/cs2m
+          echo "${{ secrets.GITHUB_TOKEN }}" | sudo podman login ghcr.io -u "${{ github.actor }}" --password-stdin
+          sudo podman push "$IMG"

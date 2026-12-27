@@ -1,0 +1,24 @@
+# xhu cs2m-runtime: Ubuntu 24.04 med systemd, så att ditt eget CS2 Manager (linux/cs2manager.sh) kan köras
+# på xhu gaming server precis som på en Ubuntu-dator. Innehåller INGEN kod från CS2 Manager –
+# den hämtas från ditt privata repo med din egen GitHub-nyckel när appen installeras.
+FROM docker.io/library/ubuntu:24.04
+ENV DEBIAN_FRONTEND=noninteractive
+RUN dpkg --add-architecture i386 && apt-get update && \
+    apt-get install -y --no-install-recommends systemd systemd-sysv dbus sudo git ca-certificates curl wget jq unzip tar \
+      lib32gcc-s1 lib32stdc++6 tmux libicu-dev python3 iproute2 && \
+    apt-get clean && rm -rf /var/lib/apt/lists/* && \
+    (id -u ubuntu >/dev/null 2>&1 && userdel -r ubuntu || true) && \
+    useradd -m -u 1000 -s /bin/bash cs2 && \
+    for u in systemd-resolved systemd-timesyncd getty@tty1 console-getty systemd-logind; do systemctl mask $u || true; done && \
+    mkdir -p /var/lib/cs2m /etc/systemd/system/multi-user.target.wants && \
+    ln -sf /var/lib/cs2m/cs2manager.conf /etc/cs2manager.conf && \
+    ln -sf /var/lib/cs2m/cs2.service /etc/systemd/system/cs2.service && \
+    ln -sf /etc/systemd/system/cs2.service /etc/systemd/system/multi-user.target.wants/cs2.service
+# brandväggen sköts av xhu gaming server – ufw i containern gör ingenting
+COPY ufw /usr/local/sbin/ufw
+COPY xhu-cs2m-setup /usr/local/bin/xhu-cs2m-setup
+COPY xhu-cs2m-setup.service /etc/systemd/system/xhu-cs2m-setup.service
+RUN chmod 0755 /usr/local/sbin/ufw /usr/local/bin/xhu-cs2m-setup && \
+    ln -sf /etc/systemd/system/xhu-cs2m-setup.service /etc/systemd/system/multi-user.target.wants/xhu-cs2m-setup.service
+STOPSIGNAL SIGRTMIN+3
+CMD ["/sbin/init"]

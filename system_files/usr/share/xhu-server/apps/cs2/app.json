@@ -4,19 +4,60 @@
   "desc": "Din egen Counter-Strike 2-server som står uppe dygnet runt – för dig och kompisarna.",
   "port": 27015,
   "open": "steam://connect/{host}:27015",
-  "ports": ["27015/tcp", "27015/udp", "27020/udp"],
+  "ports": [
+    "27015/tcp",
+    "27015/udp",
+    "27020/udp"
+  ],
   "min_free_gb": 65,
-  "data": ["server"],
+  "data": [
+    "server"
+  ],
   "data_owner": 1000,
   "note": "Första starten laddar ner CS2 (cirka 60 GB) och kan ta en timme. Utan Steam-token syns servern bara i hemnätverket.",
   "settings": [
-    {"key": "CS2_SERVERNAME", "label": "Serverns namn", "default": "xhu gaming"},
-    {"key": "CS2_PW", "label": "Lösenord för att gå med (tomt = öppen)", "default": "", "secret": true},
-    {"key": "MODE", "label": "Spelläge", "default": "casual",
-     "choices": {"casual": "Casual", "competitive": "Competitive", "wingman": "Wingman", "deathmatch": "Deathmatch", "practice": "Träning (oändlig ammo, köp överallt)"}},
-    {"key": "CS2_STARTMAP", "label": "Startkarta", "default": "de_dust2"},
-    {"key": "CS2_MAXPLAYERS", "label": "Max antal spelare", "default": "10"},
-    {"key": "SRCDS_TOKEN", "label": "Steam-token (GSLT) – behövs för att synas på internet", "default": "", "secret": true,
-     "help": "Skapa på steamcommunity.com/dev/managegameservers med App ID 730."}
+    {
+      "key": "CS2_SERVERNAME",
+      "label": "Serverns namn",
+      "default": "xhu gaming"
+    },
+    {
+      "key": "CS2_PW",
+      "label": "Lösenord för att gå med (tomt = öppen)",
+      "default": "",
+      "secret": true
+    },
+    {
+      "key": "MODE",
+      "label": "Spelläge",
+      "default": "casual",
+      "choices": {
+        "casual": "Casual",
+        "competitive": "Competitive",
+        "wingman": "Wingman",
+        "deathmatch": "Deathmatch",
+        "practice": "Träning (oändlig ammo, köp överallt)"
+      }
+    },
+    {
+      "key": "CS2_STARTMAP",
+      "label": "Startkarta",
+      "default": "de_dust2"
+    },
+    {
+      "key": "CS2_MAXPLAYERS",
+      "label": "Max antal spelare",
+      "default": "10"
+    },
+    {
+      "key": "SRCDS_TOKEN",
+      "label": "Steam-token (GSLT) – behövs för att synas på internet",
+      "default": "",
+      "secret": true,
+      "help": "Skapa på steamcommunity.com/dev/managegameservers med App ID 730."
+    }
+  ],
+  "conflicts": [
+    "cs2m"
   ]
 }

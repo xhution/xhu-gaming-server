@@ -44,9 +44,12 @@ Slå på appar från **xhu Server** på speldatorn eller från webbsidan i mobil
 |---|---|---|
 | **Mediaserver** (Jellyfin) | Filmer, musik, klipp och inspelningar från `Filer` i TV:n och mobilen | 8096 |
 | **CS2-server** | Din egen Counter-Strike 2-server dygnet runt. Spelläge, karta, lösenord och Steam-token ställs in i appen. Behöver 65 GB. | 27015 |
+| **CS2 Manager (ditt eget)** | Ditt eget [CS2 Manager](https://github.com/xhution/cs2-manager) (privat) med profiler, CounterStrikeSharp och plugins. Hämtas från ditt repo med en GitHub-nyckel som du fyller i på servern. | 27015 |
 | **xhu AI** (Ollama + Open WebUI) | AI-chatt som alltid är igång. Använder grafikkortet i NVIDIA-versionen. | 3000 |
 
-Brandväggen öppnar appens portar bara när appen är på.
+Brandväggen öppnar appens portar bara när appen är på. CS2-servern och CS2 Manager kan inte vara på samtidigt, eftersom båda använder port 27015.
+
+**CS2 Manager:** körs i `xhu-cs2m-runtime`, en liten Ubuntu-container med systemd (`runtime/cs2m`). Den innehåller ingen kod från CS2 Manager. Vid varje start hämtas ditt repo med nyckeln som en HTTP-header, så nyckeln sparas aldrig i git. Första gången körs `linux/cs2manager.sh install` med svaren från appens inställningar. Knapparna **Starta om CS2**, **Uppdatera CS2** och **Installera CounterStrikeSharp** kör managerns egna kommandon. Byt profil under **Inställningar**.
 
 ## Så fungerar det
 **Kontakten med xhu gaming OS sköter sig själv:**

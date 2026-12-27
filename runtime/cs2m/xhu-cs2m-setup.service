@@ -1,0 +1,15 @@
+[Unit]
+Description=xhu – hämtar och installerar ditt CS2 Manager
+After=network-online.target
+
+[Service]
+Type=oneshot
+EnvironmentFile=/run/xhu/cs2m.env
+ExecStart=/usr/local/bin/xhu-cs2m-setup
+RemainAfterExit=yes
+TimeoutStartSec=infinity
+StandardOutput=journal+console
+StandardError=journal+console
+
+[Install]
+WantedBy=multi-user.target

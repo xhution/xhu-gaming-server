@@ -385,7 +385,7 @@ def render_app(a, st):
     for sub in a.get("data", []):
         p = os.path.join(APP_DATA, a["id"], sub)
         os.makedirs(p, exist_ok=True)
-        if a.get("data_owner") is not None and not DRY:
+        if a.get("data_owner") is not None and not DRY and sub in a.get("data_owner_dirs", a.get("data", [])):
             try:
                 os.chown(p, a["data_owner"], a["data_owner"])
             except OSError:
@@ -484,6 +484,18 @@ def app_job(aid, action, settings=None, delete_data=False):
         app_jobs.pop(aid, None)
 
 
+def app_cmd(aid, cmd):
+    a = catalog().get(aid)
+    try:
+        rc, out = sh(["podman", "exec", f"xhu-app-{aid}", "bash", "/opt/cs2-manager/linux/cs2manager.sh", *cmd["args"]], 3600)
+        if rc == 0:
+            add_event("app", f"{a['name']}: {cmd['label'].lower()} klart", "")
+        else:
+            add_event("warn", f"{a['name']}: {cmd['label'].lower()} misslyckades", (out.splitlines() or [""])[-1][:200])
+    finally:
+        app_jobs.pop(aid, None)
+
+
 def apps_list(host):
     res = []
     for aid, a in catalog().items():
@@ -501,7 +513,16 @@ def apps_list(host):
         for s_ in a.get("settings", []):
             v = (st or {}).get(s_["key"], s_.get("default", ""))
             settings_out.append({**s_, "value": "••••••" if s_.get("secret") and v else v})
+        inner = None
+        if on and a.get("status_file"):
+            try:
+                inner = open(os.path.join(APP_DATA, aid, a["status_file"]), encoding="utf-8").read().strip()[:160]
+            except OSError:
+                pass
+            if inner == "Klart":
+                inner = None
         res.append({"id": aid, "name": a["name"], "desc": a["desc"], "state": state, "job": app_jobs.get(aid),
+                    "status": inner, "commands": [{"id": c["id"], "label": c["label"]} for c in a.get("commands", [])] if on else [],
                     "open": a.get("open", "").replace("{host}", host), "note": a.get("note", ""),
                     "min_free_gb": a.get("min_free_gb", 0), "settings": settings_out, "installed": installed})
     return res
@@ -889,12 +910,29 @@ class H(BaseHTTPRequestHandler):
                 return self.send(401, {"error": "inte parad"})
             aid, act = str(data.get("id", "")), str(data.get("action", ""))
             a = catalog().get(aid)
+            if act == "cmd":
+                cmd = next((c for c in a.get("commands", []) if c["id"] == str(data.get("cmd"))), None) if a else None
+                if not cmd or not app_is_on(a):
+                    return self.send(400, {"error": "Okänt kommando, eller appen är inte på"})
+                if aid in app_jobs:
+                    return self.send(409, {"error": "Appen håller redan på med något"})
+                app_jobs[aid] = cmd["label"] + " …"
+                threading.Thread(target=app_cmd, args=(aid, cmd), daemon=True).start()
+                return self.send(200, {"ok": True})
             if not a or act not in ("install", "on", "off", "remove", "settings"):
                 return self.send(400, {"error": "Okänd app eller åtgärd"})
             if aid in app_jobs:
                 return self.send(409, {"error": "Appen håller redan på med något"})
+            if act in ("install", "on"):
+                for other in a.get("conflicts", []):
+                    o = catalog().get(other)
+                    if o and app_settings(other) is not None and app_is_on(o):
+                        return self.send(400, {"error": f"Stäng av {o['name']} först – båda använder port {a.get('port')}."})
             if act == "install":
-                free = min((x["free"] for x in disks()), default=0) if disks() else 0
+                for s_ in a.get("settings", []):
+                    if s_.get("required") and not str((data.get("settings") or {}).get(s_["key"], "")).strip():
+                        return self.send(400, {"error": f"Fyll i: {s_['label']}"})
+                free = 0
                 try:
                     free = shutil.disk_usage(APP_DATA if os.path.isdir(APP_DATA) else "/var").free
                 except OSError:

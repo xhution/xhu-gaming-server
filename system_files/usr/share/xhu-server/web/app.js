@@ -103,12 +103,14 @@ async function loadApps() {
     const w = el('div', 'app');
     const h = el('h3', null, a.name); h.append(el('span', 'st ' + a.state, a.state)); w.append(h, el('p', null, a.desc));
     if (a.job) w.append(el('div', 'job', a.job));
+    else if (a.status) w.append(el('div', 'job', a.status));
     const b = el('div', 'btns');
     const btn = (t, cls, fn) => { const x = el('button', cls, t); x.addEventListener('click', fn); b.append(x); return x; };
     if (!a.installed) btn('Installera', 'lime', () => showForm(w, a, 'install'));
     else {
       if (a.state === 'på' && a.open && a.open.startsWith('http')) { const l = el('a', 'lime', 'Öppna'); l.href = a.open; l.target = '_blank'; l.rel = 'noopener'; b.append(l); }
       if (a.state === 'på' && a.open && a.open.startsWith('steam:')) b.append(el('span', 'muted', 'Anslut i CS2: connect ' + a.open.replace('steam://connect/', '')));
+      for (const c of a.commands || []) btn(c.label, '', () => act(a.id, 'cmd', { cmd: c.id }));
       if (a.settings.length) btn('Inställningar', '', () => showForm(w, a, 'settings'));
       if (a.state === 'pausad') btn('Slå på', 'lime', () => act(a.id, 'on'));
       else if (!a.job) btn('Stäng av', '', () => act(a.id, 'off'));
