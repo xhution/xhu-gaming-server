@@ -60,3 +60,5 @@ button.lime{background:var(--lime);color:#000;border:0}
 .form input,.form select{background:#0f0f0f;border:1px solid #2c2c2c;border-radius:10px;color:#fff;padding:10px 12px;font:inherit;font-size:15px}
 .form small{color:var(--muted);font-size:12px}
 .job{color:#ffd666;font-size:13px;margin:0 0 8px}
+.check{display:flex;align-items:center;gap:6px;font-size:14px;margin:8px 0;color:#ddd}
+.check input{width:auto;accent-color:var(--lime)}

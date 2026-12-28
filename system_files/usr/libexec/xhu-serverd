@@ -40,7 +40,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.5.0"
+VERSION = "0.6.0"
 PORT = int(os.environ.get("XHU_SERVER_PORT", "8484"))
 TLS_PORT = int(os.environ.get("XHU_SERVER_TLS_PORT", "8443"))
 SSH_PORT = int(os.environ.get("XHU_SERVER_SSH_PORT", "22"))
@@ -373,7 +373,7 @@ def env_for(a, st):
     return env
 
 
-XMEDIA_LIBS = "Media=/media/Media;Klipp=/media/Klipp;Inspelningar=/media/Inspelningar;Inkommande=/media/Inkommande"
+XMEDIA_LIBS = "Media=/media/Media;Klipp=/media/Klipp;Inspelningar=/media/Inspelningar;Inkommande=/media/Inkommande;USB-diskar=/media/USB"
 
 
 def app_client_info(a, st, host):
@@ -709,6 +709,13 @@ def services_list(host):
     out = [{"name": "Webbsida", "state": "på", "addr": f"http://{host}:8484", "hint": "Styr servern från mobilen"},
            {"name": "Filer (SFTP)", "state": "på" if unit_active("sshd.service") == "active" else "fel",
             "addr": f"sftp://xhudata@{host}/Filer", "hint": "Dolphin på speldatorn · Skicka till xhu Server"}]
+    for d in usb_scan():
+        for v in d["vols"]:
+            free = f" · {human_size(v['free'])} ledigt" if v.get("free") is not None else ""
+            out.append({"name": "USB: " + v["name"], "state": "på" if v["mounted"] else "av",
+                        "addr": v["path"] or "inte monterad",
+                        "hint": (v["fstype"] + free + (" · skrivskyddad" if v["ro"] else "")) if v["mounted"]
+                        else "Montera i xhu Server eller på webbsidan"})
     for a in apps_list(host):
         if not a["installed"]:
             continue
@@ -832,6 +839,10 @@ class H(BaseHTTPRequestHandler):
             if host in ("127.0.0.1", "localhost"):
                 host = (ips() or ["127.0.0.1"])[0]
             return self.send(200, {"apps": apps_list(host)})
+        if path == "/api/usb":
+            if not find_device(self.token()):
+                return self.send(401, {"error": "inte parad"})
+            return self.send(200, {"disks": usb_scan()})
         if path == "/api/doctor":
             if not find_device(self.token()):
                 return self.send(401, {"error": "inte parad"})
@@ -983,6 +994,22 @@ class H(BaseHTTPRequestHandler):
             threading.Thread(target=app_job, args=(aid, act, data.get("settings") or {}, bool(data.get("delete_data"))),
                              daemon=True).start()
             return self.send(200, {"ok": True})
+        if path == "/api/usb":
+            if not find_device(self.token()):
+                return self.send(401, {"error": "inte parad"})
+            vid, act = str(data.get("id", "")), str(data.get("action", ""))
+            if act not in ("mount", "unmount", "eject", "settings"):
+                return self.send(400, {"error": "Okänd åtgärd"})
+            _, v = usb_find(vid)
+            if not v:
+                return self.send(404, {"error": "Disken finns inte (har den dragits ut?)"})
+            if vid in usb_jobs:
+                return self.send(409, {"error": "Disken håller redan på med något"})
+            usb_jobs[vid] = {"mount": "Monterar …", "unmount": "Matar ut …", "eject": "Matar ut …",
+                             "settings": "Sparar …"}[act]
+            opts = {k: data[k] for k in ("name", "auto", "ro") if k in data}
+            threading.Thread(target=usb_job, args=(vid, act, opts), daemon=True).start()
+            return self.send(200, {"ok": True})
         if path == "/api/wake":
             d = find_device(self.token())
             if not d:
@@ -1010,6 +1037,325 @@ def code_loop():
         with lock:
             current_code()
         time.sleep(5)
+
+
+# ---------- USB-diskar ----------
+# Diskar som sätts i servern monteras i Filer/USB/<namn>: syns direkt i Dolphin på speldatorn (SFTP),
+# i XHU Media Server och Jellyfin, och styrs från mobilen, xhu Server och serverns skärm.
+# Bara löstagbara diskar (USB) – serverns egen disk rörs aldrig. Inget formateras någonsin.
+USB_ROOT = os.environ.get("XHU_SERVER_USB_ROOT", "/var/srv/xhu/Filer/USB")
+USB_CONF = os.path.join(STATE, "usb.json")
+USB_FAKE = os.environ.get("XHU_SERVER_LSBLK")       # för test: en lsblk-JSON-fil
+usb_lock = threading.Lock()
+usb_state = {"disks": [], "msg": None}                 # senaste läsningen + meddelanden per volym
+usb_jobs = {}
+SUPPORTED_FS = {"vfat", "exfat", "ntfs", "ext2", "ext3", "ext4", "xfs", "btrfs", "hfsplus", "iso9660", "udf"}
+
+
+def human_size(n):
+    n = float(n or 0)
+    for unit in ("B", "KB", "MB", "GB", "TB"):
+        if n < 1000 or unit == "TB":
+            return (f"{n:.0f} {unit}" if n >= 100 or unit == "B" else f"{n:.1f} {unit}").replace(".", ",")
+        n /= 1000
+
+
+def usb_conf():
+    try:
+        with open(USB_CONF) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def usb_conf_save(c):
+    tmp = USB_CONF + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(c, f, indent=1)
+    os.replace(tmp, USB_CONF)
+
+
+class _Msgs(dict):
+    """Meddelanden per disk som bleknar bort efter två minuter."""
+    def __setitem__(self, k, v):
+        super().__setitem__(k, (v, time.time()))
+
+
+usb_state["msg"] = _Msgs()
+
+
+def usb_msg(vid):
+    m = usb_state["msg"].get(vid)
+    return m[0] if m and time.time() - m[1] < 120 else ""
+
+
+def usb_safe_name(s):
+    s = re.sub(r"[^\w .+-]", "_", str(s or ""), flags=re.UNICODE).strip(" ._")
+    return s[:40] or "USB"
+
+
+def lsblk_tree():
+    if USB_FAKE:
+        try:
+            with open(USB_FAKE) as f:
+                return json.load(f).get("blockdevices", [])
+        except (OSError, ValueError):
+            return []
+    rc, out = run(["lsblk", "-J", "-b", "-o",
+                   "NAME,PATH,SIZE,FSTYPE,LABEL,UUID,MOUNTPOINT,TRAN,RM,HOTPLUG,TYPE,MODEL,VENDOR,FSAVAIL"], 10)
+    try:
+        return json.loads(out).get("blockdevices", []) if rc == 0 else []
+    except ValueError:
+        return []
+
+
+def usb_scan():
+    """Löstagbara diskar med sina volymer. Diskar som bär systemet hoppas över."""
+    conf = usb_conf()
+    out = []
+    for d in lsblk_tree():
+        if d.get("type") != "disk":
+            continue
+        # bara USB eller löstagbara (minneskort) – interna SATA-portar kan också kalla sig "hotplug"
+        usbish = d.get("tran") == "usb" or str(d.get("rm")).lower() in ("1", "true")
+        if not usbish:
+            continue
+        parts = d.get("children") or []
+        vols = parts if parts else [d]
+        mps = [v.get("mountpoint") for v in vols if v.get("mountpoint")]
+        if any(not mp.startswith(USB_ROOT) for mp in mps):
+            continue          # monterad någon annanstans (t.ex. systemet) – rör inte
+        disk = {"disk": d.get("name"), "model": " ".join(x for x in ((d.get("vendor") or "").strip(),
+                                                                       (d.get("model") or "").strip()) if x) or "USB-disk",
+                "size": int(d.get("size") or 0), "vols": []}
+        for v in vols:
+            fs = v.get("fstype")
+            if not fs or fs in ("swap",):
+                continue
+            vid = v.get("uuid") or v.get("name")
+            c = conf.get(vid, {})
+            mp = v.get("mountpoint") or ""
+            free = int(v.get("fsavail") or 0) if mp else None
+            if mp and not USB_FAKE:
+                try:
+                    free = shutil.disk_usage(mp).free
+                except OSError:
+                    pass
+            disk["vols"].append({
+                "id": vid, "dev": v.get("path") or "/dev/" + v.get("name", ""), "label": v.get("label") or "",
+                "fstype": fs, "size": int(v.get("size") or 0), "free": free,
+                "name": c.get("name") or usb_safe_name(v.get("label") or disk["model"]),
+                "auto": c.get("auto", True), "ro": c.get("ro", False),
+                "mounted": bool(mp), "mountpoint": mp,
+                "path": ("Filer/USB/" + os.path.basename(mp)) if mp else "",
+                "supported": fs in SUPPORTED_FS,
+                "job": usb_jobs.get(vid), "msg": usb_msg(vid),
+            })
+        out.append(disk)
+    return out
+
+
+def usb_ids():
+    try:
+        import pwd
+        pw = pwd.getpwnam("xhudata")
+        return pw.pw_uid, pw.pw_gid
+    except (KeyError, ImportError):
+        return 0, 0
+
+
+def usb_mount(v):
+    """Montera en volym i Filer/USB/<namn>. Returnerar (ok, meddelande)."""
+    if not v["supported"]:
+        return False, f"Filsystemet {v['fstype']} stöds inte"
+    taken = {os.path.basename(x["mountpoint"]) for d in usb_scan() for x in d["vols"] if x["mounted"]}
+    name, n = v["name"], 2
+    while name in taken or (os.path.ismount(os.path.join(USB_ROOT, name))):
+        name, n = f"{v['name']} {n}", n + 1
+    mp = os.path.join(USB_ROOT, name)
+    uid, gid = usb_ids()
+    base = ["nosuid", "nodev", "noexec", "noatime"]
+    if v["ro"]:
+        base.append("ro")
+    fs = v["fstype"]
+    tries = []
+    if fs in ("vfat", "exfat"):
+        tries.append((fs, base + [f"uid={uid}", f"gid={gid}", "umask=0002"]))
+    elif fs == "ntfs":
+        tries.append(("ntfs3", base + [f"uid={uid}", f"gid={gid}", "umask=0002", "windows_names"]))
+        tries.append(("ntfs-3g", base + [f"uid={uid}", f"gid={gid}", "umask=0002", "windows_names"]))
+    elif fs in ("hfsplus", "iso9660", "udf"):
+        tries.append((fs, base + ["ro"]))
+    else:
+        tries.append((fs, base))
+    if DRY:
+        print("DRY: mount", v["dev"], mp, tries[0], flush=True)
+        return True, f"Monterad i Filer/USB/{name}"
+    os.makedirs(USB_ROOT, exist_ok=True)
+    os.makedirs(mp, exist_ok=True)
+    err = ""
+    for t, opts in tries:
+        rc, err = run(["mount", "-t", t, "-o", ",".join(opts), v["dev"], mp], 60)
+        if rc == 0:
+            if fs in ("ext2", "ext3", "ext4", "xfs", "btrfs") and not v["ro"]:
+                try:   # roten på disken skrivbar för filkontot, resten lämnas som det är
+                    st_ = os.stat(mp)
+                    if st_.st_uid == 0:
+                        os.chown(mp, uid, gid)
+                        os.chmod(mp, 0o2775)
+                except OSError:
+                    pass
+            return True, f"Monterad i Filer/USB/{name}"
+    if fs == "ntfs" and not v["ro"]:   # Windows snabbstart / inte utmatad → prova skrivskyddat
+        for t, opts in tries:
+            rc, err2 = run(["mount", "-t", t, "-o", ",".join(opts + ["ro"]), v["dev"], mp], 60)
+            if rc == 0:
+                return True, ("Monterad skrivskyddad: Windows har inte stängt disken ordentligt. "
+                              "Mata ut den i Windows (eller stäng av snabbstart) för att kunna skriva.")
+    try:
+        os.rmdir(mp)
+    except OSError:
+        pass
+    return False, "Kunde inte montera: " + (err.splitlines()[-1] if err else "okänt fel")
+
+
+def usb_unmount(v, quiet=False):
+    mp = v.get("mountpoint")
+    if not mp:
+        return True, "Inte monterad"
+    if DRY:
+        print("DRY: umount", mp, flush=True)
+        return True, "Utmatad"
+    run(["sync"], 120)
+    rc, err = run(["umount", mp], 60)
+    if rc != 0:
+        if "busy" in err.lower() or "upptagen" in err.lower():
+            return False, "Disken används just nu (en film spelas eller en fil är öppen). Stäng den och försök igen."
+        return False, "Kunde inte mata ut: " + (err.splitlines()[-1] if err else "okänt fel")
+    try:
+        os.rmdir(mp)
+    except OSError:
+        pass
+    return True, "Utmatad – säker att dra ut"
+
+
+def usb_poweroff(disk):
+    if DRY or not re.fullmatch(r"[a-z]+", disk or ""):
+        return
+    try:
+        with open(f"/sys/block/{disk}/device/delete", "w") as f:
+            f.write("1")
+    except OSError:
+        pass
+
+
+def usb_find(vid):
+    for d in usb_scan():
+        for v in d["vols"]:
+            if v["id"] == vid:
+                return d, v
+    return None, None
+
+
+def usb_job(vid, action, opts):  # noqa: C901
+    try:
+        d, v = usb_find(vid)
+        if not v:
+            usb_state["msg"][vid] = "Disken finns inte längre"
+            return
+        if action == "settings":
+            with usb_lock:
+                c = usb_conf()
+                cur = c.get(vid, {})
+                if "name" in opts:
+                    cur["name"] = usb_safe_name(opts["name"])
+                if "auto" in opts:
+                    cur["auto"] = bool(opts["auto"])
+                if "ro" in opts:
+                    cur["ro"] = bool(opts["ro"])
+                c[vid] = cur
+                usb_conf_save(c)
+            usb_state["msg"][vid] = "Sparat"
+            if v["mounted"] and ("name" in opts or "ro" in opts):
+                ok, m = usb_unmount(v)
+                if ok:
+                    _, v2 = usb_find(vid)
+                    ok, m = usb_mount(v2)
+                usb_state["msg"][vid] = m
+            return
+        if action == "mount":
+            ok, m = usb_mount(v)
+            usb_state["msg"][vid] = m
+            if ok:
+                add_event("usb", f"{v['name']} är monterad", m)
+        elif action == "unmount":
+            ok, m = usb_unmount(v)
+            usb_state["msg"][vid] = m
+        elif action == "eject":
+            msgs = []
+            for x in d["vols"]:
+                ok, m = usb_unmount(x)
+                if not ok:
+                    usb_state["msg"][vid] = m
+                    return
+                msgs.append(m)
+            usb_poweroff(d["disk"])
+            usb_state["msg"][vid] = "Utmatad – säker att dra ut"
+            add_event("usb", f"{d['model']} är utmatad", "Säker att dra ut.")
+    finally:
+        usb_jobs.pop(vid, None)
+
+
+def usb_watch():
+    """Ser nya diskar komma (monterar dem om 'automatiskt') och diskar som dras ut."""
+    seen = None
+    while True:
+        try:
+            disks_ = usb_scan()
+            now_ids = {v["id"]: (d, v) for d in disks_ for v in d["vols"]}
+            if seen is not None:
+                for vid, (d, v) in now_ids.items():
+                    if vid not in seen:
+                        size = human_size(v["size"]) if v["size"] else ""
+                        if v["auto"] and v["supported"] and not v["mounted"] and vid not in usb_jobs:
+                            usb_jobs[vid] = "Monterar …"
+                            ok, m = usb_mount(v)
+                            usb_jobs.pop(vid, None)
+                            usb_state["msg"][vid] = m
+                            add_event("usb", f"USB-disk: {v['name']}", f"{size} · {m}" if ok else m)
+                        else:
+                            add_event("usb", f"USB-disk ansluten: {v['name']}",
+                                      f"{size} · " + ("Tryck Montera för att använda den." if v["supported"]
+                                                      else f"Filsystemet {v['fstype']} stöds inte."))
+                for vid, (d, v) in seen.items():
+                    if vid not in now_ids:
+                        if v["mounted"] and not DRY:
+                            run(["umount", "-l", v["mountpoint"]], 30)
+                            try:
+                                os.rmdir(v["mountpoint"])
+                            except OSError:
+                                pass
+                            add_event("warn", f"{v['name']} drogs ut", "Mata ut diskar i appen först, annars kan filer bli trasiga.")
+                        usb_state["msg"].pop(vid, None)
+            else:       # första varvet: montera det som satt i vid start
+                for vid, (d, v) in now_ids.items():
+                    if v["auto"] and v["supported"] and not v["mounted"]:
+                        ok, m = usb_mount(v)
+                        usb_state["msg"][vid] = m
+                # tomma kvarlämnade mappar i USB/ från förra gången
+                if os.path.isdir(USB_ROOT) and not DRY:
+                    for n in os.listdir(USB_ROOT):
+                        pth = os.path.join(USB_ROOT, n)
+                        if os.path.isdir(pth) and not os.path.ismount(pth):
+                            try:
+                                os.rmdir(pth)
+                            except OSError:
+                                pass
+            seen = {v["id"]: (d, v) for d in usb_scan() for v in d["vols"]}
+        except Exception as e:  # noqa: BLE001
+            print("usb:", e, flush=True)
+        time.sleep(3)
+
 
 
 def monitor():
@@ -1075,6 +1421,7 @@ def main():
         threading.Thread(target=tsrv.serve_forever, daemon=True).start()
         print(f"krypterat (TLS) på port {TLS_PORT}, fingeravtryck {tls_fingerprint()}", flush=True)
     threading.Thread(target=monitor, daemon=True).start()
+    threading.Thread(target=usb_watch, daemon=True).start()
     add_event("boot", "Servern har startat", f"{server_name()} är igång.")
     srv = ThreadingHTTPServer(("", PORT), H)
     srv.daemon_threads = True

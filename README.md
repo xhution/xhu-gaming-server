@@ -86,3 +86,12 @@ webbsida med sök och spelare, och livesändning som tas emot som HLS via HTTP P
 På speldatorn: `xhu-server live` (eller **xhu Live** i startmenyn / **● Sänd live** i xhu Server) kör
 `gpu-screen-recorder` (NVENC, 60 FPS, skrivbordsljud) → `ffmpeg -c copy -f hls -method PUT`. Nyckeln
 hämtas av den parade datorn via `/api/apps` och lämnar aldrig hemnätverket. Fördröjning: ett par sekunder.
+
+### USB-diskar
+
+Sätt i en USB-disk i servern så monteras den själv i `Filer/USB/<namn>` (exFAT, FAT32, NTFS, ext4, XFS, Btrfs; HFS+/ISO bara läsa).
+Den syns direkt i Dolphin på speldatorn, i XHU Media Server (biblioteket *USB-diskar*) och i Jellyfin (`/media/USB`).
+Styrs från **xhu Server** (USB-diskar på servern), webbsidan i mobilen och syns under *Tjänster* på serverns skärmar:
+Montera, Mata ut (stänger av disken så den är säker att dra ut), namn, automatisk montering och skrivskydd.
+Bara löstagbara diskar rörs – aldrig serverns egen disk – och inget formateras. NTFS som Windows inte stängt ordentligt
+monteras skrivskyddat med en förklaring. Krypterade (LUKS) diskar stöds inte än.

@@ -49,3 +49,5 @@ kbd{font:700 .8vw Inter,sans-serif;color:#eee;background:#1a1a1a;border:1px soli
 .svc .addr2{color:var(--lime);font-size:1vw;font-weight:700;margin:.2vw 0 0 1.3vw;word-break:break-all}
 .svc .hint{color:var(--muted);font-size:.85vw;margin:.15vw 0 0 1.3vw}
 .dot.mid{background:#ffd666}.dot.bad{background:#ff6b6b}
+.svc .addr2.dim{color:var(--muted)}
+.row2 .card{overflow:hidden;min-height:0}

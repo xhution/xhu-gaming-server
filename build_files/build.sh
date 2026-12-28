@@ -3,7 +3,8 @@ set -euxo pipefail
 
 # Det servern behöver: hitta varandra i nätverket (mDNS), brandvägg, temperaturer och diskhälsa
 dnf5 install -y avahi nss-mdns firewalld lm_sensors smartmontools python3 hostname htop tmux \
-  wol ethtool nano rsync openssh-server openssl curl
+  wol ethtool nano rsync openssh-server openssl curl \
+  ntfs-3g exfatprogs dosfstools
 
 # den grafiska skärmen: cage (helskärm, inget skrivbord) + cog (en liten webbläsare)
 for p in cage firefox mesa-dri-drivers google-noto-sans-fonts; do dnf5 install -y "$p" || echo "VARNING: $p saknas – textskärmen används om skärmen inte kan starta"; done

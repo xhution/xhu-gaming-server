@@ -10,7 +10,7 @@ Network=host
 SecurityLabelDisable=true
 Volume=@DATA@/config:/config
 Volume=@DATA@/cache:/cache
-Volume=/var/srv/xhu/Filer:/media:ro
+Volume=/var/srv/xhu/Filer:/media:ro,rslave
 Environment=JELLYFIN_PublishedServerUrl=http://xhu-server.local:8096
 @GPU@
 

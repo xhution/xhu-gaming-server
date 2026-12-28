@@ -11,7 +11,7 @@ SecurityLabelDisable=true
 Exec=python3 -u /app/server.py
 Volume=/usr/share/xhu-server/xmedia:/app:ro
 Volume=/usr/share/xhu-server/web:/xhuweb:ro
-Volume=/var/srv/xhu/Filer:/media:ro
+Volume=/var/srv/xhu/Filer:/media:ro,rslave
 Volume=@DATA@/live:/live
 EnvironmentFile=@ENV@
 

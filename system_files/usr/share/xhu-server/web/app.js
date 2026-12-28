@@ -187,3 +187,54 @@ $('logout').addEventListener('click', async () => {
 api('/api/info').then((r) => { $('ver').textContent = r.j.version || ''; }).catch(() => {});
 refresh(); setInterval(refresh, 5000); setTimeout(() => token && checkUpdate(false), 800);
 setTimeout(loadApps, 600); setInterval(loadApps, 4000);
+
+// ---------- USB-diskar ----------
+let usbForm = null;
+function hs(n) { if (n == null) return ''; const u = ['B', 'KB', 'MB', 'GB', 'TB']; let i = 0; n = +n; while (n >= 1000 && i < 4) { n /= 1000; i++; } return (n >= 100 || !i ? n.toFixed(0) : n.toFixed(1)).replace('.', ',') + ' ' + u[i]; }
+async function loadUsb() {
+  if (!token) return;
+  const r = await api('/api/usb'); if (!r.ok) return;
+  const box = $('usb');
+  if (usbForm && box.querySelector('.form')) return;
+  box.replaceChildren();
+  const vols = r.j.disks.flatMap((d) => d.vols.map((v) => ({ ...v, disk: d })));
+  if (!vols.length) { box.append(el('p', 'muted', 'Inga USB-diskar. Sätt i en disk i servern så dyker den upp här och monteras själv.')); return; }
+  for (const v of vols) {
+    const w = el('div', 'app');
+    const h = el('h3', null, v.name); h.append(el('span', 'st ' + (v.mounted ? 'på' : 'av'), v.mounted ? 'monterad' : 'inte monterad')); w.append(h);
+    const info = [v.disk.model, hs(v.size), v.fstype + (v.ro ? ' · skrivskyddad' : '')];
+    if (v.mounted && v.free != null) info.push(hs(v.free) + ' ledigt');
+    w.append(el('p', null, info.filter(Boolean).join(' · ')));
+    if (v.mounted) w.append(el('p', null, 'Finns i ' + v.path + ' – i Dolphin på speldatorn och i mediaservrarna.'));
+    if (v.job) w.append(el('div', 'job', v.job)); else if (v.msg) w.append(el('div', 'job', v.msg));
+    const b = el('div', 'btns');
+    const btn = (t, cls, fn) => { const x = el('button', cls, t); x.addEventListener('click', fn); b.append(x); return x; };
+    if (!v.supported) b.append(el('span', 'muted', v.fstype === 'crypto_LUKS' ? 'Krypterad disk – stöds inte än.' : 'Filsystemet stöds inte.'));
+    else {
+      if (v.mounted) { btn('Mata ut', 'lime', () => usbAct(v.id, 'eject')); btn('Avmontera', '', () => usbAct(v.id, 'unmount')); }
+      else btn('Montera', 'lime', () => usbAct(v.id, 'mount'));
+      btn('Inställningar', '', () => usbSettings(w, v));
+    }
+    if (!v.job) w.append(b);
+    box.append(w);
+  }
+}
+function usbSettings(w, v) {
+  usbForm = v.id;
+  const f = el('div', 'form');
+  f.append(el('label', null, 'Namn (mappen i Filer/USB)')); const n = el('input'); n.value = v.name; n.maxLength = 40; f.append(n);
+  const mk = (txt, on) => { const l = el('label', 'check'); const c = el('input'); c.type = 'checkbox'; c.checked = on; l.append(c, document.createTextNode(' ' + txt)); f.append(l); return c; };
+  const auto = mk('Montera automatiskt när den sätts i', v.auto);
+  const ro = mk('Skrivskyddad (bara läsa, inget kan ändras)', v.ro);
+  const b = el('div', 'btns'); const ok = el('button', 'lime', 'Spara'); const no = el('button', null, 'Avbryt');
+  ok.addEventListener('click', () => { usbForm = null; usbAct(v.id, 'settings', { name: n.value, auto: auto.checked, ro: ro.checked }); });
+  no.addEventListener('click', () => { usbForm = null; loadUsb(); });
+  b.append(ok, no); f.append(b);
+  w.querySelector('.btns') && w.querySelector('.btns').remove(); w.append(f);
+}
+async function usbAct(id, action, extra = {}) {
+  const r = await api('/api/usb', { method: 'POST', body: JSON.stringify({ id, action, ...extra }) });
+  if (!r.ok) alert(r.j.error || 'Det gick inte');
+  setTimeout(loadUsb, 600); setTimeout(loadUsb, 2500);
+}
+loadUsb(); setInterval(loadUsb, 4000);

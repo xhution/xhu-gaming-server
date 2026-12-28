@@ -50,7 +50,7 @@ async function tick() {
     const cls = x.state === 'på' ? ' on' : (x.state === 'startar' || x.state === 'pågår') ? ' mid' : x.state === 'fel' ? ' bad' : '';
     left.append(el('i', 'dot' + cls), document.createTextNode(x.name));
     top.append(left, el('span', 'when', x.state)); row.append(top);
-    if (x.addr) row.append(el('div', 'addr2', x.addr));
+    if (x.addr) row.append(el('div', 'addr2' + (x.state === 'på' ? '' : ' dim'), x.addr));
     if (x.hint) row.append(el('div', 'hint', x.hint));
     sv.append(row);
   }
