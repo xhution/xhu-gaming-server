@@ -2,9 +2,9 @@
 Description=xhu gaming server – grafisk skärm (helskärm i xhu-stil)
 After=xhu-serverd.service systemd-user-sessions.service plymouth-quit-wait.service
 Wants=xhu-serverd.service
-Conflicts=getty@tty1.service xhu-console.service
+Conflicts=getty@tty1.service xhu-console@tty1.service
 # går den inte att starta (t.ex. ett grafikkort utan stöd) visas textskärmen i stället
-OnFailure=xhu-console.service
+OnFailure=xhu-console@tty1.service
 StartLimitIntervalSec=120
 StartLimitBurst=3
 

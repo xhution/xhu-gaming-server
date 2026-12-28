@@ -1,0 +1,19 @@
+[Unit]
+Description=xhu gaming server – textskärmen med adress, kod och tjänster (%i)
+After=xhu-serverd.service systemd-user-sessions.service
+Conflicts=getty@%i.service
+
+[Service]
+ExecStart=/usr/libexec/xhu-console
+Environment=XHU_TTY=%i
+StandardInput=tty
+StandardOutput=tty
+TTYPath=/dev/%i
+TTYReset=yes
+TTYVHangup=yes
+Restart=always
+RestartSec=2
+
+# autovt@tty2 pekar hit, så logind startar textskärmen i stället för en inloggning.
+# tty2 visar alltid textskärmen (Ctrl+Alt+F2 från den grafiska, Alt+F1 tillbaka).
+# Går den grafiska inte att starta visas textskärmen även på tty1.

@@ -1,5 +1,5 @@
 #!/usr/bin/bash
-# Första starten: se till att det finns en användare för underhåll (Alt+F2).
+# Första starten: se till att det finns en användare för underhåll (Ctrl+Alt+F3).
 # Lösenordet "xhu" måste bytas vid första inloggningen. SSH tar bara nycklar, så det går inte att använda över nätverket.
 set -u
 if ! id xhu >/dev/null 2>&1; then

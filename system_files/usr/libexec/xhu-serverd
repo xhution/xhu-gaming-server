@@ -704,6 +704,26 @@ def uptime():
         return 0
 
 
+def services_list(host):
+    """Allt som är igång på servern, med adresser – för serverns egna skärmar (grafisk och text)."""
+    out = [{"name": "Webbsida", "state": "på", "addr": f"http://{host}:8484", "hint": "Styr servern från mobilen"},
+           {"name": "Filer (SFTP)", "state": "på" if unit_active("sshd.service") == "active" else "fel",
+            "addr": f"sftp://xhudata@{host}/Filer", "hint": "Dolphin på speldatorn · Skicka till xhu Server"}]
+    for a in apps_list(host):
+        if not a["installed"]:
+            continue
+        addr = a["open"]
+        if addr.startswith("steam://connect/"):
+            addr = "connect " + addr[len("steam://connect/"):]
+        hint = a["job"] or a.get("status") or ""
+        if a["id"] == "xmedia" and a["state"] == "på":
+            hint = f"Live: http://{host}:8090/live · TV: Media/DLNA"
+        if a["id"] == "media" and a["state"] == "på" and not hint:
+            hint = "Jellyfin · TV-appen Jellyfin"
+        out.append({"name": a["name"], "state": a["state"], "addr": addr, "hint": hint})
+    return out
+
+
 def status():
     return {
         "name": server_name(), "version": VERSION, "kernel": platform.release(), "uptime": uptime(),
@@ -803,6 +823,7 @@ class H(BaseHTTPRequestHandler):
             st["code_left"] = left
             st["events"] = list(events)[-6:]
             st["hostname"] = socket.gethostname()
+            st["services"] = services_list((ips() or ["127.0.0.1"])[0])
             return self.send(200, st)
         if path == "/api/apps":
             if not find_device(self.token()):

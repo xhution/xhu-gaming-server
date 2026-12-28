@@ -42,6 +42,18 @@ async function tick() {
     const row = el('div', 'item'); const left = el('span'); left.append(el('i', 'dot' + (on ? ' on' : '')), document.createTextNode(x.name));
     row.append(left, el('span', 'when', on ? 'ansluten' : 'senast ' + ago(x.seen))); dv.append(row);
   }
+  const sv = $('svcs'); sv.replaceChildren();
+  const svcs = (s.services || []).filter((x) => x.name !== 'Webbsida');
+  if (!svcs.length) sv.append(el('div', 'muted', 'Inga appar än – installera i xhu Server → Appar.'));
+  for (const x of svcs) {
+    const row = el('div', 'svc'); const top = el('div', 'top'); const left = el('span');
+    const cls = x.state === 'på' ? ' on' : (x.state === 'startar' || x.state === 'pågår') ? ' mid' : x.state === 'fel' ? ' bad' : '';
+    left.append(el('i', 'dot' + cls), document.createTextNode(x.name));
+    top.append(left, el('span', 'when', x.state)); row.append(top);
+    if (x.addr) row.append(el('div', 'addr2', x.addr));
+    if (x.hint) row.append(el('div', 'hint', x.hint));
+    sv.append(row);
+  }
   const ev = $('events'); ev.replaceChildren();
   const list = (s.events || []).slice().reverse();
   if (!list.length) ev.append(el('div', 'muted', 'Inget nytt.'));

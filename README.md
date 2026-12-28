@@ -35,7 +35,7 @@ Installationen använder `bootc install to-disk`. Hela disken raderas. USB-stick
 4. Starta VM:en. Efter en stund visar skärmen adress och **parningskod**.
 5. På speldatorn: Portal → Hantera xhu → **xhu Server**, skriv koden. I mobilen: öppna adressen och skriv koden där.
 
-Logga in på servern med **Alt+F2**. Användaren är `xhu` och det tillfälliga lösenordet `xhu`. Du måste byta lösenord direkt. SSH tar bara nycklar, så det tillfälliga lösenordet går inte att använda över nätverket.
+Logga in på servern med **Ctrl+Alt+F3**. Användaren är `xhu` och det tillfälliga lösenordet `xhu`. Du måste byta lösenord direkt. SSH tar bara nycklar, så det tillfälliga lösenordet går inte att använda över nätverket.
 
 ## Appar
 Slå på appar från **xhu Server** på speldatorn eller från webbsidan i mobilen. Varje app körs i en egen container (podman/Quadlet) och uppdateras automatiskt. Datan sparas i `/var/srv/xhu/Appar/<app>` och finns kvar om du tar bort appen, om du inte väljer att ta bort den också.
@@ -65,7 +65,7 @@ Brandväggen öppnar appens portar bara när appen är på. CS2-servern och CS2 
 
 - `xhu-serverd` – webbsida och API på port 8484. Koden byts var 10:e minut och efter varje parning. Fem fel i rad från samma enhet låser parningen i 10 minuter.
 - `xhu-kiosk` – serverns egen skärm i helskärm och xhu-stil: adress, parningskod, processor, temperatur, minne, disk, grafikkort, vilka enheter som är anslutna och de senaste beskeden. Skärmen dämpas efter 10 minuter utan nytt och vaknar av ett besked eller en knapptryckning. Ingen inloggning behövs.
-- `xhu-console` – textskärmen, som används om den grafiska inte kan starta. Inloggning på **Alt+F2**.
+- `xhu-console@tty2` – textskärmen med adress, kod, tjänster och appar med adresser. **Ctrl+Alt+F2** från den grafiska skärmen, **Alt+F1** tillbaka. Startar också på tty1 om den grafiska inte kan starta. Inloggning på **Ctrl+Alt+F3** (Alt+F3 från texten).
 - Servern syns i nätverket som `xhu-server.local` och annonserar `_xhu-server._tcp` (mDNS).
 - Locket kan stängas – servern somnar aldrig. Strömknappen stänger av den säkert.
 - Uppdaterar sig själv på natten (04:30). Du kan också söka och uppdatera direkt från xhu Server på speldatorn eller i mobilen.

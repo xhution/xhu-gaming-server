@@ -1,6 +1,7 @@
 #!/usr/bin/python3 -I
 """Serverns egen skärm (tty1): logga, adress, parningskod och status. Uppdateras var 5:e sekund.
-Inloggning finns kvar på Alt+F2."""
+Visar också allt som är igång (tjänster och appar) med adresser, och snabbkommandona.
+Körs på tty2 (Ctrl+Alt+F2 från den grafiska skärmen) – eller på tty1 om den grafiska inte kan starta."""
 import json
 import os
 import shutil
@@ -8,6 +9,7 @@ import socket
 import subprocess
 import sys
 import time
+import urllib.request
 
 L = "\033[38;2;191;255;0m"      # lime
 W = "\033[97m"
@@ -51,6 +53,19 @@ def devices():
         return []
 
 
+TTY = os.environ.get("XHU_TTY", "tty1")
+Y = "\033[38;2;255;214;102m"
+RED = "\033[38;2;255;107;107m"
+
+
+def services():
+    try:
+        with urllib.request.urlopen("http://127.0.0.1:8484/api/kiosk", timeout=3) as r:
+            return json.load(r).get("services", [])
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def human(n):
     for u in ("B", "KB", "MB", "GB", "TB"):
         if n < 1024 or u == "TB":
@@ -89,9 +104,23 @@ def screen():
         lines.append(f"  {G}Belastning{R}  {la:.2f}    {G}Igång{R} {up // 86400} d {up % 86400 // 3600} h {up % 3600 // 60} min")
     except OSError:
         pass
+    sv = services()
+    lines.append("")
+    lines.append(f"  {L}{B}TJÄNSTER{R}")
+    if sv is None:
+        lines.append(f"  {G}Serverprogrammet svarar inte just nu.{R}")
+    for x in [y for y in (sv or []) if y["name"] != "Webbsida"]:
+        col = L if x["state"] == "på" else Y if x["state"] in ("startar", "pågår") else RED if x["state"] == "fel" else G
+        name = (x["name"] + " " * 20)[:20]
+        addr = x["addr"] or "–"
+        lines.append(f"  {col}●{R} {W}{name}{R} {B}{addr}{R}  {G}{x['state']}{R}")
+        if x.get("hint"):
+            lines.append(f"      {' ' * 18}{G}{x['hint'][:cols - 30]}{R}")
     lines.append("")
     lines.append(f"  {G}" + "─" * min(cols - 4, 70) + R)
-    lines.append(f"  {G}Logga in: Alt+F2   ·   Stäng av säkert: tryck på strömknappen en gång{R}")
+    keys = [] if TTY == "tty1" else [f"{L}Alt+F1{R}{G} grafisk skärm"]
+    keys += [f"{L}Alt+F3{R}{G} logga in", f"{L}Strömknappen{R}{G} stäng av säkert"]
+    lines.append(f"  {G}" + "   ·   ".join(keys) + R)
     return "\n".join(lines)
 
 
