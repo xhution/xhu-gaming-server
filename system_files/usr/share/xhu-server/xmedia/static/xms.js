@@ -15,7 +15,7 @@ async function status() {
     const files = j.libraries.reduce((a, l) => a + l.count, 0);
     const st = $("stats"); st.replaceChildren();
     [["Adress", `${j.ip}:${j.port}`], ["Igång", uptime(j.uptime)], ["Bibliotek", j.libraries.length], ["Mappar och filer", files]].forEach(([k, v]) => {
-      const d = el("div", "stat"); d.append(el("span", "lbl", k), el("b", "", v)); st.append(d);
+      const d = el("div", "stat" + (k === "Adress" ? " wide" : "")); d.append(el("span", "lbl", k), el("b", "", v)); st.append(d);
     });
     if (!$("tabs").children.length) tabs(j.libraries);
     setLive(j.live);
@@ -62,9 +62,9 @@ function crumbs(libName) {
   });
 }
 
-function tiles(items) {
+function tiles(items, searching) {
   const g = $("grid"); g.replaceChildren();
-  if (!items.length) { g.append(el("div", "empty", "Här är det tomt. Lägg filmer, serier och klipp i servern så syns de här.")); return; }
+  if (!items.length) { g.append(el("div", "empty", searching ? "Inga träffar. Prova ett annat ord." : "Här är det tomt. Lägg filmer, serier och klipp i servern så syns de här.")); return; }
   items.forEach((it) => {
     const t = el("div", "tile " + it.type);
     t.append(el("div", "ic", ICON[it.type] || ICON.other), el("div", "nm", it.name),
@@ -90,7 +90,7 @@ $("q").addEventListener("input", () => {
   sTimer = setTimeout(async () => {
     if (q.length < 2) return browse();
     const j = await (await fetch("/api/search?q=" + encodeURIComponent(q))).json();
-    $("crumbs").textContent = `Sökresultat för ”${q}”`; tiles(j.items);
+    $("crumbs").textContent = `${j.items.length} träffar för ”${q}”`; tiles(j.items, true);
   }, 250);
 });
 

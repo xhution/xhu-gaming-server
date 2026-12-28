@@ -512,11 +512,14 @@ class H(BaseHTTPRequestHandler):
             for root, dirs, files in os.walk(base):
                 dirs[:] = [d for d in dirs if not d.startswith(".")]
                 for fn in files:
-                    if term in fn.lower() and Path(fn).suffix.lower() in ALL:
-                        x = Path(root) / fn
-                        r = rel_of(base, x)
-                        res.append({"type": kind(x), "name": fn, "path": r, "library": l["name"],
-                                    "url": f"/media/{i}/{quote(r, safe='/')}", "mime": mime(x)})
+                    if Path(fn).suffix.lower() not in ALL:
+                        continue
+                    x = Path(root) / fn
+                    r = rel_of(base, x)
+                    if all(w in r.lower() for w in term.split()):    # träff i filnamn eller mappar
+                        res.append({"type": kind(x), "name": fn, "path": r, "library": l["name"] + (" · " + str(Path(r).parent) if str(Path(r).parent) != "." else ""),
+                                    "url": f"/media/{i}/{quote(r, safe='/')}", "mime": mime(x),
+                                    "size": x.stat().st_size})
                         if len(res) >= 200:
                             return self.jsn({"items": res})
         return self.jsn({"items": res})
