@@ -5,8 +5,8 @@
 *{box-sizing:border-box}
 html,body{margin:0;height:100%;background:var(--bg);color:#f2f2f2;font-family:Inter,sans-serif;overflow:hidden;cursor:none}
 body{background:radial-gradient(1200px 700px at 85% 110%,rgba(191,255,0,.06),transparent 60%),var(--bg)}
-#app{display:grid;grid-template-columns:31vw 1fr;height:100vh;gap:2.2vw;padding:2.6vw}
-aside{display:flex;flex-direction:column;border-right:1px solid var(--line);padding-right:2.2vw}
+#app{display:grid;grid-template-columns:31vw 1fr;grid-template-rows:minmax(0,1fr);height:100vh;gap:2.2vw;padding:2.6vw}
+aside{display:flex;flex-direction:column;border-right:1px solid var(--line);padding-right:2.2vw;min-height:0}
 .logo{width:7vw;height:7vw;margin-bottom:1.2vw;filter:drop-shadow(0 0 1.4vw rgba(191,255,0,.25))}
 .lbl{color:var(--lime);font-size:.85vw;font-weight:900;letter-spacing:.22em}
 h1{margin:.2vw 0 0;font-size:2.6vw;font-weight:900;letter-spacing:-.02em}
@@ -20,7 +20,7 @@ h1{margin:.2vw 0 0;font-size:2.6vw;font-weight:900;letter-spacing:-.02em}
 .muted b{color:#ddd}
 .foot{margin-top:auto;display:flex;align-items:baseline;gap:1vw}
 #clock{font-size:3.4vw;font-weight:900;font-variant-numeric:tabular-nums}
-main{display:flex;flex-direction:column;gap:1.4vw;min-width:0}
+main{display:flex;flex-direction:column;gap:1.4vw;min-width:0;min-height:0;overflow:hidden}
 .grid{display:grid;grid-template-columns:repeat(3,1fr);gap:1.4vw}
 .card{background:var(--card);border:1px solid var(--line);border-radius:1.2vw;padding:1.3vw 1.5vw;min-width:0}
 .big{font-size:3.4vw;font-weight:900;margin:.4vw 0 .6vw;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
