@@ -115,7 +115,7 @@ def screen():
         addr = x["addr"] or "–"
         lines.append(f"  {col}●{R} {W}{name}{R} {B}{addr}{R}  {G}{x['state']}{R}")
         if x.get("hint"):
-            lines.append(f"      {' ' * 18}{G}{x['hint'][:cols - 30]}{R}")
+            lines.append(f"{' ' * 25}{G}{x['hint'][:cols - 30]}{R}")
     lines.append("")
     lines.append(f"  {G}" + "─" * min(cols - 4, 70) + R)
     keys = [] if TTY == "tty1" else [f"{L}Alt+F1{R}{G} grafisk skärm"]
