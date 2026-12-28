@@ -106,3 +106,15 @@ monteras skrivskyddat med en förklaring. Krypterade (LUKS) diskar stöds inte �
   sparfiler i Proton-spel och Dokument/Bilder/Skrivbord/Musik till `Filer/Backup/<datorn>`. Hel kopia en gång i veckan, annars bara
   ändringar (GNU tar incremental). Sparas 5 veckor. Återställning packar upp vald dag i `~/xhu-återställning/<datum>` och rör
   aldrig dina nuvarande filer. Serverns skärm visar senaste backup per dator.
+
+### Delat lager (slå ihop diskar utan formatering)
+
+Välj USB-diskar i xhu Server eller på mobilen så visas de tillsammans i `Filer/Lager` (mergerfs). Ingenting formateras,
+flyttas eller skrivs om – varje fil ligger kvar hel på sin disk, och varje disk går att läsa var för sig (även i Windows).
+Nya filer hamnar på disken med mest ledigt. Lagret kan vara **skrivskyddat** (förvalt) så att inget kan ändras.
+Saknas en disk visas resten och en varning. Lagret syns i Dolphin, XHU Media Server och Jellyfin (`/media/Lager`).
+
+**Skydd (valfritt):** välj en skyddsdisk med ledigt utrymme minst lika stort som det som ligger på den fullaste disken.
+Varje natt 03:30 (inte under spelläge) räknar SnapRAID fram reservdata på den, och på söndagar kontrolleras 8 % av lagret.
+Inget skrivs på de andra diskarna – förteckningen ligger på servern och på skyddsdisken. **Återskapa raderade filer**
+tar tillbaka filer som försvunnit sedan senaste skyddet, och en trasig disk kan återskapas till en ny.

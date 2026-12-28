@@ -6,6 +6,18 @@ dnf5 install -y avahi nss-mdns firewalld lm_sensors smartmontools python3 hostna
   wol ethtool nano rsync openssh-server openssl curl \
   ntfs-3g exfatprogs dosfstools
 
+# delat lager: mergerfs (slår ihop diskar utan formatering) och SnapRAID (valfritt nattligt skydd)
+dnf5 install -y fuse3 snapraid || dnf5 install -y fuse3
+MURL=$(curl -fsSL https://api.github.com/repos/trapexit/mergerfs/releases/latest | python3 -c '
+import json, re, sys
+a = [x["browser_download_url"] for x in json.load(sys.stdin)["assets"]]
+rpm = sorted([u for u in a if re.search(r"\.fc(\d+)\.x86_64\.rpm$", u) and int(re.search(r"\.fc(\d+)\.", u).group(1)) <= 43],
+             key=lambda u: int(re.search(r"\.fc(\d+)\.", u).group(1)))
+print(rpm[-1] if rpm else "")')
+if [ -n "$MURL" ]; then dnf5 install -y "$MURL"; fi
+command -v mergerfs
+command -v snapraid || echo "VARNING: snapraid saknas – skyddet går inte att slå på"
+
 # den grafiska skärmen: cage (helskärm, inget skrivbord) + cog (en liten webbläsare)
 for p in cage firefox mesa-dri-drivers google-noto-sans-fonts; do dnf5 install -y "$p" || echo "VARNING: $p saknas – textskärmen används om skärmen inte kan starta"; done
 

@@ -373,7 +373,7 @@ def env_for(a, st):
     return env
 
 
-XMEDIA_LIBS = "Media=/media/Media;Klipp=/media/Klipp;Inspelningar=/media/Inspelningar;Inkommande=/media/Inkommande;USB-diskar=/media/USB"
+XMEDIA_LIBS = "Media=/media/Media;Klipp=/media/Klipp;Inspelningar=/media/Inspelningar;Inkommande=/media/Inkommande;Lager=/media/Lager;USB-diskar=/media/USB"
 
 
 def app_client_info(a, st, host):
@@ -752,6 +752,14 @@ def services_list(host):
     out += [{"name": "Webbsida", "state": "på", "addr": f"http://{host}:8484", "hint": "Styr servern från mobilen"},
            {"name": "Filer (SFTP)", "state": "på" if unit_active("sshd.service") == "active" else "fel",
             "addr": f"sftp://xhudata@{host}/Filer", "hint": "Dolphin på speldatorn · Skicka till xhu Server"}]
+    ps = pool_status()
+    if ps["enabled"]:
+        out.append({"name": "Delat lager", "state": "på" if ps["mounted"] else "av",
+                    "addr": ps["path"] if ps["mounted"] else "väntar på diskarna",
+                    "hint": f"{len(ps['members'])} diskar · {human_size(ps['free'])} ledigt av {human_size(ps['size'])}"
+                    + (" · skrivskyddat" if ps["ro"] else "")
+                    + (" · skyddat" if ps["parity"]["enabled"] else "")
+                    + (f" · saknas: {', '.join(ps['missing'])}" if ps["missing"] else "")})
     for d in usb_scan():
         for v in d["vols"]:
             free = f" · {human_size(v['free'])} ledigt" if v.get("free") is not None else ""
@@ -888,7 +896,7 @@ class H(BaseHTTPRequestHandler):
         if path == "/api/usb":
             if not find_device(self.token()):
                 return self.send(401, {"error": "inte parad"})
-            return self.send(200, {"disks": usb_scan()})
+            return self.send(200, {"disks": usb_scan(), "pool": pool_status()})
         if path == "/api/doctor":
             if not find_device(self.token()):
                 return self.send(401, {"error": "inte parad"})
@@ -1045,6 +1053,20 @@ class H(BaseHTTPRequestHandler):
             threading.Thread(target=app_job, args=(aid, act, data.get("settings") or {}, bool(data.get("delete_data"))),
                              daemon=True).start()
             return self.send(200, {"ok": True})
+        if path == "/api/pool":
+            if not find_device(self.token()):
+                return self.send(401, {"error": "inte parad"})
+            act = str(data.get("action", ""))
+            if pool_state["job"]:
+                return self.send(409, {"error": "Lagret håller redan på: " + pool_state["job"]})
+            if act == "save":
+                ok, msg = pool_apply(data)
+                return self.send(200 if ok else 400, {"ok": ok, "message": msg} if ok else {"error": msg})
+            if act in ("sync", "fix"):
+                pool_state["job"] = "Startar …"
+                threading.Thread(target=pool_protect, args=(act,), daemon=True).start()
+                return self.send(200, {"ok": True})
+            return self.send(400, {"error": "Okänd åtgärd"})
         if path == "/api/usb":
             if not find_device(self.token()):
                 return self.send(401, {"error": "inte parad"})
@@ -1340,9 +1362,11 @@ def usb_job(vid, action, opts):  # noqa: C901
             if ok:
                 add_event("usb", f"{v['name']} är monterad", m)
         elif action == "unmount":
+            pool_mount(exclude={v["id"]})
             ok, m = usb_unmount(v)
             usb_state["msg"][vid] = m
         elif action == "eject":
+            pool_mount(exclude={x["id"] for x in d["vols"]})
             msgs = []
             for x in d["vols"]:
                 ok, m = usb_unmount(x)
@@ -1406,6 +1430,272 @@ def usb_watch():
         except Exception as e:  # noqa: BLE001
             print("usb:", e, flush=True)
         time.sleep(3)
+
+
+
+# ---------- delat lager (slå ihop diskar) ----------
+# Befintliga diskar visas tillsammans i Filer/Lager med mergerfs. Ingenting formateras, flyttas eller
+# skrivs om: varje fil ligger kvar hel på sin disk, och varje disk går att läsa var för sig som förut.
+# Valfritt skydd: SnapRAID räknar varje natt fram reservdata på en skyddsdisk, så att filerna på en
+# trasig disk – eller filer som raderats av misstag sedan senast – kan återskapas.
+POOL_DIR = os.environ.get("XHU_SERVER_POOL_DIR", os.path.join(os.path.dirname(USB_ROOT), "Lager"))
+POOL_CONF = os.path.join(STATE, "pool.json")
+SNAP_CONF = os.path.join(STATE, "snapraid.conf")
+SNAP_CONTENT = os.path.join(STATE, "snapraid.content")
+pool_state = {"mounted_with": None, "job": None, "msg": "", "msg_t": 0, "last_check": 0}
+
+
+def pool_conf():
+    c = {"enabled": False, "name": "Lager", "members": [], "ro": True,
+         "parity": {"enabled": False, "disk": "", "last": 0, "last_ok": None, "last_msg": "", "files": 0}}
+    try:
+        with open(POOL_CONF) as f:
+            got = json.load(f)
+        c.update({k: v for k, v in got.items() if k != "parity"})
+        c["parity"].update(got.get("parity") or {})
+    except (OSError, ValueError):
+        pass
+    return c
+
+
+def pool_conf_save(c):
+    tmp = POOL_CONF + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(c, f, indent=1)
+    os.replace(tmp, POOL_CONF)
+
+
+def pool_msg(text):
+    pool_state["msg"], pool_state["msg_t"] = text, time.time()
+
+
+def vol_usage(v):
+    """(använt, ledigt, totalt) för en monterad volym."""
+    if not v.get("mounted"):
+        return 0, 0, v.get("size") or 0
+    if USB_FAKE:
+        free = v.get("free") or 0
+        return max(0, (v.get("size") or 0) - free), free, v.get("size") or 0
+    try:
+        du = shutil.disk_usage(v["mountpoint"])
+        return du.used, du.free, du.total
+    except OSError:
+        return 0, 0, v.get("size") or 0
+
+
+def pool_parts():
+    """Alla USB-volymer, uppdelade: data (i lagret), skyddsdisken och övriga."""
+    c = pool_conf()
+    vols = {v["id"]: v for d in usb_scan() for v in d["vols"]}
+    pid = c["parity"]["disk"] if c["parity"]["enabled"] else ""
+    data = [vols[i] for i in c["members"] if i in vols and i != pid]
+    missing = [i for i in c["members"] if i not in vols and i != pid]
+    return c, vols, data, missing, vols.get(pid)
+
+
+def parity_check(c, vols, members, pid):
+    """Kan skyddet slås på med de här diskarna? (ok, förklaring)"""
+    if not shutil.which("snapraid") and not DRY:
+        return False, "SnapRAID finns inte på servern än – uppdatera servern först."
+    p = vols.get(pid)
+    if not p:
+        return False, "Välj vilken disk som ska vara skyddsdisk."
+    if not p["mounted"]:
+        return False, f"{p['name']} måste vara monterad."
+    if p["ro"]:
+        return False, f"{p['name']} är skrivskyddad – skyddsdisken måste gå att skriva till."
+    data = [vols[i] for i in members if i in vols and i != pid]
+    if not data:
+        return False, "Välj minst en disk att skydda."
+    biggest = max(vol_usage(v)[0] for v in data)
+    free = vol_usage(p)[1]
+    need = int(biggest * 1.03) + 2 * 2**30
+    if free < need:
+        return False, (f"{p['name']} har {human_size(free)} ledigt men behöver minst {human_size(need)} "
+                       f"(lika mycket som det som ligger på den fullaste disken). Välj en annan skyddsdisk eller frigör plats.")
+    return True, f"OK – {p['name']} har plats för skyddet ({human_size(need)} behövs)."
+
+
+def pool_mount(exclude=()):
+    """Monterar (om) lagret med de diskar som sitter i just nu (utom exclude, t.ex. en disk som matas ut)."""
+    c, vols, data, missing, par = pool_parts()
+    want = None
+    if c["enabled"]:
+        branches = []
+        for v in data:
+            if v["mounted"] and v["id"] not in exclude:
+                branches.append(v["mountpoint"] + ("=RO" if (c["ro"] or v["ro"]) else "=RW"))
+        want = ":".join(branches) if branches else None
+    if want == pool_state["mounted_with"] and (want is None or DRY or os.path.ismount(POOL_DIR)):
+        return
+    if DRY:
+        print("DRY: lager", want, "skrivskyddat" if c["ro"] else "skrivbart", flush=True)
+        pool_state["mounted_with"] = want
+        return
+    if os.path.ismount(POOL_DIR):
+        rc, err = run(["umount", POOL_DIR], 30)
+        if rc != 0:
+            run(["umount", "-l", POOL_DIR], 30)
+    pool_state["mounted_with"] = None
+    if not want:
+        try:
+            os.rmdir(POOL_DIR)
+        except OSError:
+            pass
+        return
+    if not shutil.which("mergerfs"):
+        pool_msg("mergerfs finns inte på servern än – uppdatera servern.")
+        return
+    os.makedirs(POOL_DIR, exist_ok=True)
+    uid, gid = usb_ids()
+    opts = ["allow_other", "cache.files=off", "dropcacheonclose=true", "category.create=mfs",
+            "moveonenospc=true", "minfreespace=20G", "func.getattr=newest", "fsname=xhu-lager",
+            "nosuid", "nodev", "noexec", f"uid={uid}", f"gid={gid}", "umask=0002"]
+    if c["ro"]:
+        opts.append("ro")
+    rc, err = run(["mergerfs", "-o", ",".join(opts), want, POOL_DIR], 60)
+    if rc != 0:     # äldre mergerfs utan uid/gid/umask
+        opts = [o for o in opts if not o.startswith(("uid=", "gid=", "umask="))]
+        rc, err = run(["mergerfs", "-o", ",".join(opts), want, POOL_DIR], 60)
+    if rc == 0:
+        pool_state["mounted_with"] = want
+    else:
+        pool_msg("Kunde inte slå ihop diskarna: " + (err.splitlines()[-1] if err else "okänt fel"))
+
+
+def snap_write_conf(data, par):
+    # Inget skrivs på datadiskarna: förteckningen ligger på servern och på skyddsdisken.
+    lines = ["# skapad av xhu gaming server – ändra i appen, inte här",
+             f"parity {os.path.join(par['mountpoint'], '.xhu-skydd.parity')}",
+             f"content {SNAP_CONTENT}",
+             f"content {os.path.join(par['mountpoint'], '.xhu-skydd.content')}"]
+    for n, v in enumerate(data, 1):
+        lines.append(f"data d{n} {v['mountpoint']}/")
+    lines += ["exclude *.tmp", "exclude *.part", "exclude /lost+found/", "exclude /$RECYCLE.BIN/",
+              "exclude /System Volume Information/", "exclude .Trash-*/", "exclude /.xhu-skydd.*",
+              "exclude *.!qB", "autosave 500"]
+    with open(SNAP_CONF, "w") as f:
+        f.write("\n".join(lines) + "\n")
+
+
+def pool_protect(action):
+    """sync (räkna fram skyddet) eller fix (återskapa saknade filer). Körs i bakgrunden."""
+    c, vols, data, missing, par = pool_parts()
+    p = c["parity"]
+    try:
+        ok, why = parity_check(c, vols, c["members"], p["disk"]) if p["enabled"] else (False, "Skyddet är avstängt")
+        if not ok:
+            pool_msg(why)
+            return
+        if missing and action == "sync":
+            pool_msg("En disk i lagret saknas – skyddet uppdateras inte förrän den sitter i igen (annars skulle den inte gå att återskapa).")
+            add_event("warn", "Skyddet väntar", "En disk i lagret saknas. Sätt i den igen.")
+            return
+        snap_write_conf(data, par)
+        if DRY:
+            print("DRY: snapraid", action, flush=True)
+            rc, out = 0, "DRY"
+        elif action == "fix":
+            pool_state["job"] = "Återskapar saknade filer …"
+            rc, out = run(["nice", "-n", "15", "ionice", "-c3", "snapraid", "-c", SNAP_CONF, "fix", "-m"], 24 * 3600)
+        else:
+            pool_state["job"] = "Räknar fram skyddet …"
+            rc, out = run(["nice", "-n", "15", "ionice", "-c3", "snapraid", "-c", SNAP_CONF, "sync"], 24 * 3600)
+            if rc == 0 and time.localtime().tm_wday == 6:      # söndagar: kontrollera 8 % av lagret
+                pool_state["job"] = "Kontrollerar att allt kan läsas …"
+                run(["nice", "-n", "15", "ionice", "-c3", "snapraid", "-c", SNAP_CONF, "scrub", "-p", "8", "-o", "10"], 12 * 3600)
+        last = (out.strip().splitlines() or [""])[-1][:160]
+        c = pool_conf()
+        if action == "sync":
+            c["parity"].update(last=int(time.time()), last_ok=rc == 0, last_msg="" if rc == 0 else last)
+            pool_conf_save(c)
+            if rc == 0:
+                pool_msg("Skyddet är uppdaterat.")
+            else:
+                pool_msg("Skyddet kunde inte uppdateras: " + last)
+                add_event("warn", "Skyddet av lagret misslyckades", last)
+        else:
+            if rc == 0:
+                pool_msg("Klart – saknade filer är återskapade.")
+                add_event("usb", "Filer återskapade", "Saknade filer i lagret är tillbaka.")
+            else:
+                pool_msg("Kunde inte återskapa allt: " + last)
+    finally:
+        pool_state["job"] = None
+
+
+def pool_status(host=None):
+    c, vols, data, missing, par = pool_parts()
+    used = free = total = 0
+    members = []
+    for v in data:
+        u, f, t = vol_usage(v)
+        used += u; free += f; total += t
+        members.append({"id": v["id"], "name": v["name"], "mounted": v["mounted"], "ro": v["ro"] or c["ro"],
+                        "fstype": v["fstype"], "used": u, "free": f, "size": t})
+    names = {i: (vols[i]["name"] if i in vols else "") for i in c["members"]}
+    cands = [{"id": v["id"], "name": v["name"], "fstype": v["fstype"], "size": v["size"], "mounted": v["mounted"],
+              "used": vol_usage(v)[0], "free": vol_usage(v)[1], "member": v["id"] in c["members"], "ro": v["ro"]}
+             for v in vols.values() if v["supported"]]
+    p = c["parity"]
+    pok, pwhy = parity_check(c, vols, c["members"], p["disk"]) if p["disk"] else (False, "Välj en skyddsdisk.")
+    return {"enabled": c["enabled"], "name": c["name"], "ro": c["ro"], "path": "Filer/" + os.path.basename(POOL_DIR),
+            "mounted": bool(pool_state["mounted_with"]), "used": used, "free": free, "size": total,
+            "members": members, "missing": [names.get(i) or i for i in missing], "candidates": cands,
+            "parity": {"enabled": p["enabled"], "disk": p["disk"], "disk_name": par["name"] if par else "",
+                       "last": p["last"], "last_ok": p["last_ok"], "last_msg": p["last_msg"],
+                       "ok": pok, "why": pwhy, "available": bool(shutil.which("snapraid")) or DRY},
+            "job": pool_state["job"], "msg": pool_state["msg"] if time.time() - pool_state["msg_t"] < 180 else "",
+            "tools": bool(shutil.which("mergerfs")) or DRY}
+
+
+def pool_apply(data_):
+    """Sparar val från appen och monterar om."""
+    c = pool_conf()
+    vols = {v["id"]: v for d in usb_scan() for v in d["vols"]}
+    if "members" in data_:
+        c["members"] = [str(i) for i in data_["members"] if str(i) in vols or str(i) in c["members"]][:16]
+    if "name" in data_:
+        c["name"] = usb_safe_name(data_["name"]) or "Lager"
+    for k in ("enabled", "ro"):
+        if k in data_:
+            c[k] = bool(data_[k])
+    if "parity" in data_ and isinstance(data_["parity"], dict):
+        pe = bool(data_["parity"].get("enabled"))
+        pd = str(data_["parity"].get("disk") or "")
+        if pe:
+            ok, why = parity_check(c, vols, c["members"], pd)
+            if not ok:
+                return False, why
+        if pd and pd in c["members"] and pe:
+            c["members"] = [i for i in c["members"] if i != pd]   # skyddsdisken hör inte till lagret
+        c["parity"].update(enabled=pe, disk=pd)
+    if c["enabled"] and not [i for i in c["members"] if i in vols]:
+        return False, "Välj minst en disk att slå ihop."
+    pool_conf_save(c)
+    pool_mount()
+    if c["parity"]["enabled"] and not c["parity"]["last"]:
+        threading.Thread(target=pool_protect, args=("sync",), daemon=True).start()
+        return True, "Sparat. Skyddet räknas fram för första gången nu – det kan ta flera timmar."
+    return True, "Sparat."
+
+
+def pool_loop():
+    """Håller lagret monterat när diskar kommer och går, och uppdaterar skyddet varje natt."""
+    time.sleep(8)
+    last_sync_day = None
+    while True:
+        try:
+            pool_mount()
+            c = pool_conf()
+            t = time.localtime()
+            if (c["enabled"] and c["parity"]["enabled"] and t.tm_hour == 3 and t.tm_min >= 30
+                    and last_sync_day != t.tm_yday and not pool_state["job"] and not gamemode_state()["on"]):
+                last_sync_day = t.tm_yday
+                pool_protect("sync")
+        except Exception as e:  # noqa: BLE001
+            print("lager:", e, flush=True)
+        time.sleep(10)
 
 
 
@@ -1474,6 +1764,7 @@ def main():
         print(f"krypterat (TLS) på port {TLS_PORT}, fingeravtryck {tls_fingerprint()}", flush=True)
     threading.Thread(target=monitor, daemon=True).start()
     threading.Thread(target=usb_watch, daemon=True).start()
+    threading.Thread(target=pool_loop, daemon=True).start()
     add_event("boot", "Servern har startat", f"{server_name()} är igång.")
     srv = ThreadingHTTPServer(("", PORT), H)
     srv.daemon_threads = True

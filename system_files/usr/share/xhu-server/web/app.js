@@ -238,3 +238,81 @@ async function usbAct(id, action, extra = {}) {
   setTimeout(loadUsb, 600); setTimeout(loadUsb, 2500);
 }
 loadUsb(); setInterval(loadUsb, 4000);
+
+// ---------- delat lager ----------
+let poolEdit = false;
+function poolCheck(txt, on) { const l = el('label', 'check'); const c = el('input'); c.type = 'checkbox'; c.checked = on; l.append(c, document.createTextNode(' ' + txt)); return [l, c]; }
+async function loadPool() {
+  if (!token || poolEdit) return;
+  const r = await api('/api/usb'); if (!r.ok || !r.j.pool) return;
+  renderPool(r.j.pool);
+}
+function renderPool(p) {
+  const box = $('pool'); box.replaceChildren();
+  const cand = p.candidates || [];
+  if (!p.enabled) {
+    box.append(el('p', 'muted', 'Slå ihop dina USB-diskar till en enda mapp, ' + p.path + '. Ingenting formateras eller flyttas – filerna ligger kvar på sina diskar och varje disk går att läsa som förut.'));
+    if (cand.length < 2) { box.append(el('p', 'muted', 'Sätt i minst två USB-diskar för att kunna slå ihop dem.')); return; }
+    const b = el('div', 'btns'); const go = el('button', 'lime', 'Välj diskar …'); go.addEventListener('click', () => poolForm(p)); b.append(go); box.append(b);
+    return;
+  }
+  const w = el('div', 'app');
+  const h = el('h3', null, p.name); h.append(el('span', 'st ' + (p.mounted ? 'på' : 'av'), p.mounted ? 'på' : 'väntar på diskarna')); w.append(h);
+  w.append(el('p', null, `${p.path} · ${hs(p.free)} ledigt av ${hs(p.size)} · ${p.ro ? 'skrivskyddat – inget kan ändras' : 'skrivbart'}`));
+  for (const m of p.members) w.append(el('p', null, `${m.mounted ? '●' : '○'} ${m.name} · ${m.fstype} · ${hs(m.used)} använt av ${hs(m.size)}${m.ro && !p.ro ? ' · skrivskyddad' : ''}`));
+  if (p.missing.length) w.append(el('div', 'job', '⚠ Saknas: ' + p.missing.join(', ') + ' – sätt i den igen. Filerna på den syns inte så länge.'));
+  const pr = p.parity;
+  let ptxt = 'Skydd: av';
+  if (pr.enabled) ptxt = `Skydd: ${pr.disk_name || 'skyddsdisk'} · ` + (pr.last ? (pr.last_ok ? 'senast uppdaterat ' + new Date(pr.last * 1000).toLocaleString('sv-SE', { dateStyle: 'short', timeStyle: 'short' }) : 'misslyckades: ' + pr.last_msg) : 'räknas fram första gången');
+  w.append(el('p', null, '🛡 ' + ptxt));
+  if (p.job) w.append(el('div', 'job', p.job)); else if (p.msg) w.append(el('div', 'job', p.msg));
+  const b = el('div', 'btns');
+  const btn = (t, cls, fn) => { const x = el('button', cls, t); x.addEventListener('click', fn); b.append(x); };
+  if (!p.job) {
+    btn('Ändra', 'lime', () => poolForm(p));
+    if (pr.enabled) {
+      btn('Skydda nu', '', () => poolAct({ action: 'sync' }));
+      btn('Återskapa raderade filer', '', () => { if (confirm('Filer som har raderats eller försvunnit sedan skyddet uppdaterades senast återskapas. Inget annat ändras. Fortsätta?')) poolAct({ action: 'fix' }); });
+    }
+    btn('Stäng av lagret', '', () => { if (confirm('Lagret stängs av. Diskarna och alla filer finns kvar, var för sig i Filer/USB.')) poolAct({ action: 'save', enabled: false }); });
+  }
+  w.append(b); box.append(w);
+}
+function poolForm(p) {
+  poolEdit = true;
+  const box = $('pool'); box.replaceChildren();
+  const f = el('div', 'form');
+  f.append(el('label', null, 'Namn på mappen')); const n = el('input'); n.value = p.name || 'Lager'; n.maxLength = 40; f.append(n);
+  f.append(el('label', null, 'Diskar som slås ihop'));
+  const picks = [];
+  for (const c of p.candidates) {
+    const [l, cb] = poolCheck(`${c.name} · ${c.fstype} · ${hs(c.used)} använt av ${hs(c.size)}${c.mounted ? '' : ' (inte monterad)'}`, c.member || (!p.enabled && c.mounted));
+    f.append(l); picks.push([c, cb]);
+  }
+  const [rol, ro] = poolCheck('Skrivskyddat – inget i lagret kan ändras eller raderas (rekommenderas först)', p.enabled ? p.ro : true); f.append(rol);
+  f.append(el('label', null, 'Skydd mot trasig disk (valfritt)'));
+  const [pel, pe] = poolCheck('Räkna fram reservdata varje natt 03:30', p.parity.enabled); f.append(pel);
+  const sel = el('select');
+  sel.append(new Option('Välj skyddsdisk …', ''));
+  for (const c of p.candidates) sel.append(new Option(`${c.name} – ${hs(c.free)} ledigt`, c.id, false, c.id === p.parity.disk));
+  f.append(sel);
+  f.append(el('small', null, 'Skyddsdisken behöver ledigt utrymme minst lika stort som det som ligger på den fullaste disken. Den ingår inte i lagret, men det som redan finns på den ligger kvar. Inget skrivs på de andra diskarna.'));
+  const err = el('div', 'job'); f.append(err);
+  const sync = () => { sel.disabled = !pe.checked; for (const [c, cb] of picks) cb.disabled = pe.checked && sel.value === c.id; };
+  pe.addEventListener('change', sync); sel.addEventListener('change', sync); sync();
+  const b = el('div', 'btns'); const ok = el('button', 'lime', p.enabled ? 'Spara' : 'Slå ihop'); const no = el('button', null, 'Avbryt');
+  ok.addEventListener('click', async () => {
+    const members = picks.filter(([c, cb]) => cb.checked && !(pe.checked && sel.value === c.id)).map(([c]) => c.id);
+    const r = await api('/api/pool', { method: 'POST', body: JSON.stringify({ action: 'save', enabled: true, name: n.value, members, ro: ro.checked, parity: { enabled: pe.checked, disk: sel.value } }) });
+    if (!r.ok) { err.textContent = r.j.error || 'Det gick inte'; return; }
+    poolEdit = false; loadPool();
+  });
+  no.addEventListener('click', () => { poolEdit = false; loadPool(); });
+  b.append(ok, no); f.append(b); box.append(f);
+}
+async function poolAct(body) {
+  const r = await api('/api/pool', { method: 'POST', body: JSON.stringify(body) });
+  if (!r.ok) alert(r.j.error || 'Det gick inte');
+  setTimeout(loadPool, 700); setTimeout(loadPool, 3000);
+}
+loadPool(); setInterval(loadPool, 5000);
