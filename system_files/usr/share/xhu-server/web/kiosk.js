@@ -40,7 +40,11 @@ async function tick() {
   for (const x of s.devices.slice(0, 6)) {
     const on = Date.now() / 1000 - x.seen < 40;
     const row = el('div', 'item'); const left = el('span'); left.append(el('i', 'dot' + (on ? ' on' : '')), document.createTextNode(x.name));
-    row.append(left, el('span', 'when', on ? 'ansluten' : 'senast ' + ago(x.seen))); dv.append(row);
+    row.append(left, el('span', 'when', on ? (x.gaming ? 'spelar' : 'ansluten') : 'senast ' + ago(x.seen))); dv.append(row);
+    const sub = [];
+    if (x.gaming && x.game) sub.push('🎮 ' + x.game);
+    if (x.backup && x.backup.time) sub.push((x.backup.ok ? 'Backup ' : 'Backup misslyckades ') + (ago(x.backup.time) === 'nyss' ? 'nyss' : 'för ' + ago(x.backup.time) + ' sedan') + (x.backup.ok && x.backup.size ? ' · ' + human(x.backup.size) : ''));
+    if (sub.length) dv.append(el('div', 'hint devsub', sub.join(' · ')));
   }
   const sv = $('svcs'); sv.replaceChildren();
   const svcs = (s.services || []).filter((x) => x.name !== 'Webbsida');

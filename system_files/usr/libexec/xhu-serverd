@@ -704,9 +704,52 @@ def uptime():
         return 0
 
 
+# ---------- spelläge ----------
+# När en parad dator spelar håller servern sig i bakgrunden: apparna får låg prioritet och
+# automatiska uppdateringar (som kan starta om servern, t.ex. CS2-servern du spelar på) väntar.
+GM_TIMERS = ["bootc-fetch-apply-updates.timer", "podman-auto-update.timer"]
+gm = {"on": False, "paused_timers": []}
+
+
+def gamemode_state():
+    who = [d for d in load_devices() if d.get("game") and now() - d.get("seen", 0) < 40]
+    return {"on": bool(who), "who": [{"name": d.get("name"), "game": d.get("game")} for d in who]}
+
+
+def gamemode_apply(on):
+    if on == gm["on"]:
+        return
+    gm["on"] = on
+    w = "20" if on else "100"
+    if DRY:
+        print("DRY: spelläge", "på" if on else "av", flush=True)
+    else:
+        rc, out = run(["systemctl", "list-units", "--type=service", "--state=running", "--plain", "--no-legend", "xhu-app-*"], 10)
+        for line in out.splitlines() if rc == 0 else []:
+            unit = line.split()[0]
+            run(["systemctl", "set-property", "--runtime", unit, f"CPUWeight={w}", f"IOWeight={w}"], 10)
+        if on:
+            gm["paused_timers"] = []
+            for t in GM_TIMERS:
+                if unit_active(t) == "active":
+                    run(["systemctl", "stop", t], 10)
+                    gm["paused_timers"].append(t)
+        else:
+            for t in gm["paused_timers"]:
+                run(["systemctl", "start", t], 10)
+            gm["paused_timers"] = []
+
+
+
 def services_list(host):
     """Allt som är igång på servern, med adresser – för serverns egna skärmar (grafisk och text)."""
-    out = [{"name": "Webbsida", "state": "på", "addr": f"http://{host}:8484", "hint": "Styr servern från mobilen"},
+    g = gamemode_state()
+    out = []
+    if g["on"]:
+        x = g["who"][0]
+        out.append({"name": "🎮 Spelläge", "state": "på", "addr": f"{x['name']} spelar {x['game']}",
+                    "hint": "Apparna går med låg prioritet och uppdateringar väntar tills spelet är slut"})
+    out += [{"name": "Webbsida", "state": "på", "addr": f"http://{host}:8484", "hint": "Styr servern från mobilen"},
            {"name": "Filer (SFTP)", "state": "på" if unit_active("sshd.service") == "active" else "fel",
             "addr": f"sftp://xhudata@{host}/Filer", "hint": "Dolphin på speldatorn · Skicka till xhu Server"}]
     for d in usb_scan():
@@ -737,7 +780,10 @@ def status():
         "cpu": cpu_percent(), "load": os.getloadavg()[0], "cores": os.cpu_count(), "mem": meminfo(),
         "disks": disks(), "temp": temps(), "gpu": gpu(), "battery": battery(), "ips": ips(),
         "id": server_id(),
-        "devices": [{k: d[k] for k in ("id", "name", "paired", "seen", "host", "ip", "os", "wol") if k in d} | {"can_wake": bool(d.get("macs"))} for d in load_devices()],
+        "devices": [{k: d[k] for k in ("id", "name", "paired", "seen", "host", "ip", "os", "wol", "game", "backup") if k in d}
+                    | {"can_wake": bool(d.get("macs")), "gaming": bool(d.get("game")) and now() - d.get("seen", 0) < 40}
+                    for d in load_devices()],
+        "gamemode": gamemode_state(),
     }
 
 
@@ -915,7 +961,12 @@ class H(BaseHTTPRequestHandler):
                 "ip": ip,
                 "os": re.sub(r"[^\w .\-]", "", str(data.get("os", "")))[:40],
                 "wol": bool(data.get("wol")),
+                "game": re.sub(r"[\x00-\x1f<>]", "", str(data.get("game") or ""))[:60],
             }
+            b = data.get("backup")
+            if isinstance(b, dict):
+                info["backup"] = {"time": int(b.get("time") or 0), "size": int(b.get("size") or 0),
+                                  "ok": bool(b.get("ok")), "msg": re.sub(r"[\x00-\x1f<>]", "", str(b.get("msg") or ""))[:120]}
             with lock:
                 devs = load_devices()
                 for x in devs:
@@ -1382,6 +1433,7 @@ def monitor():
                 add_event("warn", "Servern är varm", f"Processorn är {t} °C. Kolla fläktarna.")
             elif t and t < 80:
                 warned["temp"] = False
+            gamemode_apply(gamemode_state()["on"])
             for d in load_devices():
                 now_on = time.time() - d.get("seen", 0) < 40
                 if d["id"] in online and online[d["id"]] != now_on:

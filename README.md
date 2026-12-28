@@ -95,3 +95,14 @@ Styrs från **xhu Server** (USB-diskar på servern), webbsidan i mobilen och syn
 Montera, Mata ut (stänger av disken så den är säker att dra ut), namn, automatisk montering och skrivskydd.
 Bara löstagbara diskar rörs – aldrig serverns egen disk – och inget formateras. NTFS som Windows inte stängt ordentligt
 monteras skrivskyddat med en förklaring. Krypterade (LUKS) diskar stöds inte än.
+
+### Spelläge, klipp och backup
+
+- **Spelläge:** speldatorn berättar i sitt hjärtslag vilket spel som körs. Medan någon spelar går apparna med låg prioritet
+  (CPUWeight/IOWeight 20) och de automatiska uppdateringarna (`bootc-fetch-apply-updates`, `podman-auto-update`) väntar
+  tills spelet är slut. Serverns skärmar visar *🎮 Spelläge*. På speldatorn hålls serverns notiser inne och visas efteråt.
+- **Klipp:** nya autoklipp och montage laddas upp av xhu gaming OS till `Filer/Klipp/<datorn>` var 2:a minut – aldrig under spel.
+- **Backup:** varje natt (02–07, på laddare, inte under spel) packar xhu gaming OS inställningar (`~/.config`), Steam-inställningar,
+  sparfiler i Proton-spel och Dokument/Bilder/Skrivbord/Musik till `Filer/Backup/<datorn>`. Hel kopia en gång i veckan, annars bara
+  ändringar (GNU tar incremental). Sparas 5 veckor. Återställning packar upp vald dag i `~/xhu-återställning/<datum>` och rör
+  aldrig dina nuvarande filer. Serverns skärm visar senaste backup per dator.
