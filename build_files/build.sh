@@ -6,6 +6,10 @@ dnf5 install -y avahi nss-mdns firewalld lm_sensors smartmontools python3 hostna
   wol ethtool nano rsync e2fsprogs openssh-server openssl curl \
   ntfs-3g exfatprogs dosfstools qrencode glibc-langpack-sv
 
+# Windows-delning (SMB): Samba + wsdd så att servern syns under Nätverk i Utforskaren. Av tills den slås på i appen.
+dnf5 install -y samba samba-common-tools wsdd || dnf5 install -y samba samba-common-tools
+systemctl disable smb.service nmb.service wsdd.service 2>/dev/null || true
+
 # delat lager: mergerfs (slår ihop diskar utan formatering) och SnapRAID (valfritt nattligt skydd)
 dnf5 install -y fuse3 snapraid || dnf5 install -y fuse3
 # GitHubs API svarar ibland tomt (gräns för anrop) – försök några gånger och fall tillbaka på en känd version

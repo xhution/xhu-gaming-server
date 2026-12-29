@@ -47,7 +47,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.12.0"   # höj vid varje ny funktion: 0.12.0 = Full behörighet i terminalen (sudo utan lösenord, root-terminal)
+VERSION = "0.13.0"   # höj vid varje ny funktion: 0.13.0 = Windows-delning (SMB) – allt, samlingsmappen eller valda mappar
 PORT = int(os.environ.get("XHU_SERVER_PORT", "8484"))
 TLS_PORT = int(os.environ.get("XHU_SERVER_TLS_PORT", "8443"))
 # Cloudflare Tunnel lämnar trafiken här (bara på 127.0.0.1). Den räknas aldrig som serverns egen skärm.
@@ -1116,6 +1116,216 @@ def shares():
     return out
 
 
+
+# ---------- Windows-delning (SMB / Samba) ----------
+# Logga in som xhu med SMB-lösenordet. Filerna skrivs som xhudata, precis som över SFTP.
+# Bara hemnätet och Tailscale släpps in (hosts allow). Konfigurationen skrivs om när en USB-disk kommer eller går.
+
+SMB_CONF = os.environ.get("XHU_SERVER_SMB_CONF", "/etc/samba/smb.conf")
+SMB_USER = SHELL_USER
+SMB_BAD = re.compile(r'[\\/:*?"<>|\[\]=;,+%\x00-\x1f]')
+smb_state = {"last": "", "msg": "", "busy": False}
+
+
+def smb_conf():
+    try:
+        c = json.load(open(os.path.join(STATE, "smb.json")))
+    except (OSError, ValueError):
+        c = {}
+    return {"on": bool(c.get("on")), "mode": c.get("mode") if c.get("mode") in ("all", "pick") else "all",
+            "picked": [str(x) for x in c.get("picked", ["pool", "usb:*"])][:64], "selinux": bool(c.get("selinux"))}
+
+
+def smb_conf_save(c):
+    write_private(os.path.join(STATE, "smb.json"), json.dumps(c))
+
+
+def smb_options():
+    """Det man kan välja att dela – samma mappar som över SFTP."""
+    out = [{"key": "pool", "name": "Delat lager (samlingsmappen – alla diskar i en)", "kind": "pool", "present": False,
+            "path": POOL_DIR}]
+    for x in shares():
+        if x["kind"] == "root":
+            continue
+        if x["kind"] == "pool":
+            out[0].update(present=True)
+            continue
+        if x["kind"] == "folder":
+            n = x["path"].rsplit("/", 1)[-1]
+            out.append({"key": "folder:" + n, "name": x["name"], "kind": "folder", "present": True,
+                        "path": os.path.join(FILER, n)})
+    out.append({"key": "usb:*", "name": "Alla USB-diskar (även nya som sätts i)", "kind": "usb-all", "present": True, "path": ""})
+    for x in shares():
+        if x["kind"] == "usb":
+            n = x["path"].rsplit("/", 1)[-1]
+            out.append({"key": "usb:" + n, "name": "USB: " + x["name"], "kind": "usb", "present": True,
+                        "path": os.path.join(USB_ROOT, n), "ro": x.get("ro")})
+    return out
+
+
+def smb_shares(c):
+    """[(namn, sökväg, skrivskyddad)] som ska delas just nu."""
+    if c["mode"] == "all":
+        return [("Filer", FILER, False)]
+    opts, picked, res, seen = smb_options(), set(c["picked"]), [], set()
+    for o in opts:
+        if not o["present"] or not o["path"]:
+            continue
+        if o["key"] in picked or (o["kind"] == "usb" and "usb:*" in picked):
+            name = SMB_BAD.sub("_", "Lager" if o["kind"] == "pool" else o["name"].removeprefix("USB: ")).strip(" .")[:60] or "Mapp"
+            base, i = name, 2
+            while name.lower() in seen:
+                name, i = f"{base} {i}", i + 1
+            seen.add(name.lower())
+            res.append((name, o["path"], bool(o.get("ro"))))
+    return res
+
+
+def smb_text(c):
+    host = re.sub(r"[^A-Za-z0-9-]", "", socket.gethostname().split(".")[0]).upper()[:15] or "XHU-SERVER"
+    lines = [
+        "# Skrivs av xhu gaming server – ändra i serverappen under Windows-delning (SMB), inte här.",
+        "[global]",
+        "   workgroup = WORKGROUP",
+        f"   netbios name = {host}",
+        "   server string = xhu gaming server",
+        "   security = user",
+        "   map to guest = never",
+        "   server min protocol = SMB2_10",
+        # bara hemnät, Tailscale och den egna datorn – aldrig internet
+        "   hosts allow = 127. 10. 172.16.0.0/12 192.168. 100.64.0.0/10 ::1 fe80::/10 fd00::/8",
+        "   hosts deny = ALL",
+        "   load printers = no",
+        "   printing = bsd",
+        "   printcap name = /dev/null",
+        "   disable spoolss = yes",
+        "   log file = /var/log/samba/log.%m",
+        "   max log size = 1000",
+        "   veto files = /.Trash-*/lost+found/xhu-appar/xhu-server-backup/",
+        "   delete veto files = no",
+        "",
+    ]
+    for name, path, ro in smb_shares(c):
+        lines += [f"[{name}]", f"   path = {path}", "   browseable = yes", f"   read only = {'yes' if ro else 'no'}",
+                  f"   valid users = {SMB_USER}", "   force user = xhudata", "   force group = xhudata",
+                  "   create mask = 0664", "   directory mask = 0775", ""]
+    return "\n".join(lines)
+
+
+def smb_has_pw():
+    if DRY:
+        return os.path.exists(os.path.join(STATE, "smb-pw-dry"))
+    rc, out = run(["pdbedit", "-L"], 10)
+    return rc == 0 and any(l.split(":", 1)[0] == SMB_USER for l in out.splitlines())
+
+
+def smb_set_pw(pw):
+    if DRY:
+        open(os.path.join(STATE, "smb-pw-dry"), "w").close()
+        return True, ""
+    try:
+        r = subprocess.run(["smbpasswd", "-s", "-a", SMB_USER], input=f"{pw}\n{pw}\n", capture_output=True, text=True, timeout=20)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return False, str(e)
+    if r.returncode == 0:
+        run(["smbpasswd", "-e", SMB_USER], 10)
+    return r.returncode == 0, (r.stderr or r.stdout).strip()[-200:]
+
+
+def smb_write(c, force=False):
+    """Skriver smb.conf om något ändrats och läser om den i Samba. Returnerar (ok, fel)."""
+    txt = smb_text(c)
+    if txt == smb_state["last"] and not force:
+        return True, ""
+    if DRY:
+        smb_state["last"] = txt
+        open(os.path.join(STATE, "smb.conf.dry"), "w").write(txt)
+        return True, ""
+    try:
+        if os.path.exists(SMB_CONF) and not os.path.exists(SMB_CONF + ".xhu-orig"):
+            old = open(SMB_CONF).read()
+            if "Skrivs av xhu gaming server" not in old:
+                shutil.copy2(SMB_CONF, SMB_CONF + ".xhu-orig")
+        tmp = SMB_CONF + ".xhu-tmp"
+        with open(tmp, "w") as f:
+            f.write(txt)
+        rc, out = run(["testparm", "-s", tmp], 20)
+        if rc != 0:
+            os.remove(tmp)
+            return False, "Samba godtog inte inställningarna: " + out.strip().splitlines()[-1][:160]
+        os.replace(tmp, SMB_CONF)
+    except OSError as e:
+        return False, str(e)
+    smb_state["last"] = txt
+    if unit_active("smb.service") == "active":
+        run(["smbcontrol", "smbd", "reload-config"], 15)
+    return True, ""
+
+
+def smb_firewall(on):
+    if DRY:
+        return
+    for perm in ([], ["--permanent"]):
+        sh(["firewall-cmd", *perm, ("--add-service=" if on else "--remove-service=") + "samba"], 20)
+        for port in ("3702/udp", "5357/tcp"):      # wsdd: så att servern syns under Nätverk i Windows
+            sh(["firewall-cmd", *perm, ("--add-port=" if on else "--remove-port=") + port], 20)
+
+
+def smb_apply(c):
+    """Slår på eller av Samba enligt inställningarna (körs i en egen tråd – SELinux-ändringen tar en stund)."""
+    smb_state["busy"] = True
+    try:
+        if not c["on"]:
+            if not DRY:
+                for u in ("wsdd.service", "nmb.service", "smb.service"):
+                    sh(["systemctl", "disable", "--now", u], 30)
+            smb_firewall(False)
+            smb_state["msg"] = ""
+            return
+        if not DRY and not c.get("selinux"):
+            smb_state["msg"] = "Ger Samba rätt att läsa diskarna (SELinux) … tar upp till en minut."
+            rc, out = run(["setsebool", "-P", "samba_export_all_rw=1", "samba_share_fusefs=1"], 300)
+            if rc == 0:
+                c["selinux"] = True
+                smb_conf_save(c)
+        ok, err = smb_write(c, force=True)
+        if not ok:
+            smb_state["msg"] = err
+            return
+        smb_firewall(True)
+        if not DRY:
+            sh(["systemctl", "enable", "--now", "smb.service"], 60)
+            if os.path.exists("/usr/lib/systemd/system/wsdd.service"):
+                sh(["systemctl", "enable", "--now", "wsdd.service"], 30)
+        smb_state["msg"] = "" if smb_has_pw() else "Välj ett SMB-lösenord – utan det kan ingen logga in."
+    finally:
+        smb_state["busy"] = False
+
+
+def smb_status(host):
+    c = smb_conf()
+    active = c["on"] and (DRY or unit_active("smb.service") == "active")
+    return {"installed": DRY or bool(shutil.which("smbd")), "on": c["on"], "active": active, "mode": c["mode"],
+            "picked": c["picked"], "user": SMB_USER, "has_pw": smb_has_pw(), "busy": smb_state["busy"], "msg": smb_state["msg"],
+            "options": [{k: o[k] for k in ("key", "name", "kind", "present") if k in o} for o in smb_options()],
+            "shares": [n for n, _, _ in smb_shares(c)] if c["on"] else [],
+            "addr": [f"\\\\{socket.gethostname().split('.')[0]}", f"\\\\{host}"]}
+
+
+def smb_loop():
+    """Håller delningarna i takt med USB-diskarna och lagret."""
+    time.sleep(20)
+    while True:
+        try:
+            c = smb_conf()
+            if c["on"] and not smb_state["busy"]:
+                ok, err = smb_write(c)
+                if not ok:
+                    smb_state["msg"] = err
+        except Exception as e:  # noqa: BLE001
+            print("smb:", e, flush=True)
+        time.sleep(10)
+
 # ---------- SSH: vem är inloggad, och vad händer i terminalen ----------
 ssh_sessions = {}      # (ip, port) -> {"user", "device", "kind", "since", "last_cmd"}
 SSH_ACCEPT_RE = re.compile(r"Accepted (\w+) for (\S+) from (\S+) port (\d+) ssh2(?:: \S+ (SHA256:\S+))?")
@@ -1752,6 +1962,13 @@ class H(BaseHTTPRequestHandler):
             pi = power_info()
             return self.send(200, {"push": push_conf_public(), "smart": list(smart_load().values()), "srvbackup": srvb_public(),
                                    "power": pi, "places": [o for o in place_options() if o["id"]]})
+        if path == "/api/smb":
+            if not find_device(self.token()):
+                return self.send(401, {"error": "inte parad"})
+            host = (self.headers.get("Host") or "").split(":")[0]
+            if not host or host in ("127.0.0.1", "localhost") or self.via_tunnel:
+                host = (ips() or ["192.168.0.53"])[0]
+            return self.send(200, smb_status(host))
         if path == "/api/shares":
             if not find_device(self.token()):
                 return self.send(401, {"error": "inte parad"})
@@ -1950,6 +2167,41 @@ class H(BaseHTTPRequestHandler):
             if act == "power_limit":
                 ok, msg = power_set_limit(data.get("pct", 80))
                 return self.send(200 if ok else 400, {"message": msg, **({} if ok else {"error": msg})})
+            if act == "smb_set":        # Windows-delning: på/av, vad som delas och lösenordet
+                if self.via_tunnel:
+                    return self.send(403, {"error": "Windows-delningen ställs in hemma eller via Tailscale."})
+                if not DRY and not shutil.which("smbd"):
+                    return self.send(400, {"error": "Samba finns inte i den här versionen – uppdatera servern först."})
+                c = smb_conf()
+                pw = data.get("password")
+                if pw is not None and pw != "":
+                    pw = str(pw)
+                    if len(pw) < 8 or len(pw) > 128 or any(ch in pw for ch in "\n\r\x00"):
+                        return self.send(400, {"error": "SMB-lösenordet ska vara 8–128 tecken."})
+                    ok, err = smb_set_pw(pw)
+                    if not ok:
+                        return self.send(500, {"error": "Kunde inte spara lösenordet: " + err})
+                    add_event("smb", "SMB-lösenordet är ändrat", "Logga in som xhu i Windows.")
+                if "mode" in data and data["mode"] in ("all", "pick"):
+                    c["mode"] = data["mode"]
+                if isinstance(data.get("picked"), list):
+                    valid = {o["key"] for o in smb_options()} | {"pool", "usb:*"}
+                    keep = [k for k in c["picked"] if k.startswith("usb:") and k != "usb:*"]   # utdragna diskar som valts tidigare
+                    c["picked"] = list(dict.fromkeys([str(k) for k in data["picked"] if str(k) in valid] +
+                                                     [k for k in keep if k in data["picked"]]))[:64]
+                was_on = c["on"]
+                if "on" in data:
+                    c["on"] = bool(data["on"])
+                smb_conf_save(c)
+                if c["on"] != was_on:
+                    threading.Thread(target=smb_apply, args=(c,), daemon=True).start()
+                    add_event("smb", "Windows-delning är " + ("på" if c["on"] else "av"),
+                              "\\\\" + socket.gethostname().split(".")[0] if c["on"] else "")
+                elif c["on"]:
+                    ok, err = smb_write(c)
+                    smb_state["msg"] = err if not ok else ("" if smb_has_pw() else smb_state["msg"])
+                host = (ips() or ["192.168.0.53"])[0]
+                return self.send(200, smb_status(host))
             if act == "ssh_set":        # slå på/av filer (SFTP) och terminalen (SSH)
                 c = ssh_conf()
                 for k_ in ("sftp", "shell", "admin"):
@@ -3901,6 +4153,7 @@ def main():
     threading.Thread(target=monitor, daemon=True).start()
     threading.Thread(target=usb_watch, daemon=True).start()
     threading.Thread(target=pool_loop, daemon=True).start()
+    threading.Thread(target=smb_loop, daemon=True).start()
     add_event("boot", "Servern har startat", f"{server_name()} är igång.")
     class HT(H):
         via_tunnel = True

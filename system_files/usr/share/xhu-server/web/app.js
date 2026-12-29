@@ -545,6 +545,76 @@ function renderSsh(j) {
 }
 setInterval(loadSsh, 8000); setTimeout(loadSsh, 1200);
 
+// ---------- Windows-delning (SMB) ----------
+let smbBusy = false, smbEdit = false;
+async function loadSmb() {
+  if (!token || smbBusy || smbEdit) return;
+  const r = await api('/api/smb'); if (r.ok) renderSmb(r.j);
+}
+async function smbSave(body) {
+  smbBusy = true;
+  const q = await api('/api/admin', { method: 'POST', body: JSON.stringify({ action: 'smb_set', ...body }) });
+  smbBusy = false; smbEdit = false;
+  if (!q.ok) { alert(q.j.error || 'Det gick inte'); loadSmb(); return; }
+  renderSmb(q.j); setTimeout(loadSmb, 3000);
+}
+function renderSmb(j) {
+  const box = $('smb'); if (!box) return; box.replaceChildren();
+  if (!j.installed) { box.append(el('p', 'muted', 'Uppdatera servern för att få Windows-delning.')); return; }
+  const row = el('div', 'item'); const left = el('div');
+  left.append(el('b', null, 'Dela med Windows'), el('div', 'muted', j.on ? (j.active ? 'På – syns under Nätverk i Utforskaren' : 'Startar …') : 'Av – bara SFTP'));
+  const t = el('button', j.on ? 'lime' : '', j.on ? 'På' : 'Av'); t.disabled = j.busy;
+  t.addEventListener('click', () => smbSave({ on: !j.on }));
+  row.append(left, t); box.append(row);
+  if (j.msg) box.append(el('p', j.busy ? 'muted' : 'err', j.msg));
+
+  // lösenord
+  const pw = el('div', 'item'); const pl = el('div');
+  pl.append(el('b', null, 'Inloggning'), el('div', 'muted', j.has_pw ? `Användare ${j.user} · lösenord är valt` : `Användare ${j.user} · inget lösenord än`));
+  const pb = el('button', j.has_pw ? '' : 'lime', j.has_pw ? 'Byt lösenord' : 'Välj lösenord');
+  pb.addEventListener('click', () => {
+    smbEdit = true; pb.remove();
+    const f = el('div', 'form'); const i1 = el('input'); i1.type = 'password'; i1.autocomplete = 'new-password'; i1.placeholder = 'Nytt SMB-lösenord (minst 8 tecken)';
+    const i2 = el('input'); i2.type = 'password'; i2.autocomplete = 'new-password'; i2.placeholder = 'Samma lösenord igen';
+    const b = el('div', 'btns'); const ok = el('button', 'lime', 'Spara'); const no = el('button', null, 'Avbryt'); b.append(ok, no);
+    ok.addEventListener('click', () => { if (i1.value !== i2.value) { alert('Lösenorden är inte samma.'); return; } smbSave({ password: i1.value }); });
+    no.addEventListener('click', () => { smbEdit = false; loadSmb(); });
+    f.append(el('small', null, 'Lösenordet används bara när Windows frågar. Det är inte samma som lösenordet för att logga in på servern.'), i1, i2, b);
+    pw.after(f); i1.focus();
+  });
+  pw.append(pl, pb); box.append(pw);
+
+  // vad som delas
+  box.append(el('div', 'lbl sub', 'VAD SOM DELAS'));
+  const all = el('label', 'pick'); const ra = el('input'); ra.type = 'radio'; ra.name = 'smbmode'; ra.checked = j.mode === 'all';
+  all.append(ra, el('span', null, ' Allt – mappen Filer med alla mappar, Delat lager och USB-diskar'));
+  const pick = el('label', 'pick'); const rp = el('input'); rp.type = 'radio'; rp.name = 'smbmode'; rp.checked = j.mode === 'pick';
+  pick.append(rp, el('span', null, ' Bara de mappar jag väljer'));
+  box.append(all, pick);
+  const list = el('div', 'picks'); list.hidden = j.mode !== 'pick';
+  const boxes = [];
+  for (const o of j.options) {
+    const l = el('label', 'pick sub'); const c = el('input'); c.type = 'checkbox'; c.value = o.key; c.checked = j.picked.includes(o.key);
+    if (!o.present) { c.disabled = true; l.append(c, el('span', 'muted', ' ' + o.name + ' – slå på Delat lager under USB-diskar först')); list.append(l); boxes.push(c); continue; }
+    if (o.kind === 'usb') c.disabled = j.picked.includes('usb:*');
+    l.append(c, el('span', null, ' ' + o.name)); list.append(l); boxes.push(c);
+  }
+  const usbAll = boxes.find((c) => c.value === 'usb:*');
+  usbAll?.addEventListener('change', () => { for (const c of boxes) if (c.value.startsWith('usb:') && c !== usbAll) c.disabled = usbAll.checked; });
+  box.append(list);
+  const sb = el('div', 'ctrl'); const save = el('button', 'lime', 'Spara val'); sb.append(save); box.append(sb);
+  for (const r_ of [ra, rp]) r_.addEventListener('change', () => { smbEdit = true; list.hidden = !rp.checked; });
+  for (const c of boxes) c.addEventListener('change', () => { smbEdit = true; });
+  save.addEventListener('click', () => smbSave({ mode: rp.checked ? 'pick' : 'all', picked: boxes.filter((c) => c.checked && (!c.disabled || c.value === 'pool')).map((c) => c.value) }));
+
+  if (j.on && j.shares.length) {
+    box.append(el('div', 'lbl sub', 'SÅ HÄR I WINDOWS'));
+    const p = el('p'); p.append('Skriv ', el('span', 'mono', j.addr[1]), ' i adressfältet i Utforskaren (eller ', el('span', 'mono', j.addr[0]), '). Logga in som ', el('b', null, j.user), ' med SMB-lösenordet.');
+    box.append(p, el('p', 'muted', 'Delas nu: ' + j.shares.join(', ') + '. Högerklicka på en mapp → Anslut nätverksenhet för att få den som t.ex. Z:. Via Tailscale: använd serverns 100.-adress.'));
+  } else if (j.on) box.append(el('p', 'muted', 'Inga mappar är valda – välj några ovan.'));
+}
+setInterval(loadSmb, 8000); setTimeout(loadSmb, 1400);
+
 // ---------- skötsel: notiser, diskarnas hälsa, säkerhetskopia, ström ----------
 let careBusy = false;
 async function loadCare(force) {

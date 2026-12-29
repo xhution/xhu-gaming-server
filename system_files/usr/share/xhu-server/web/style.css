@@ -86,3 +86,7 @@ a.btn:not(.lime){border:1px solid var(--line);color:#f2f2f2;background:#1a1a1a}
 .seg button:first-child{border-radius:10px 0 0 10px}
 .seg button:last-child{border-radius:0 10px 10px 0}
 #tunnel input{display:block;width:100%;box-sizing:border-box;margin:8px 0}
+
+label.pick{display:flex;align-items:center;gap:8px;padding:7px 0;font-size:15px}
+label.pick.sub{padding-left:22px}
+label.pick input{width:20px;height:20px;accent-color:var(--lime)}
