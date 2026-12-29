@@ -13,7 +13,7 @@ StateDirectory=xhu-server
 StateDirectoryMode=0700
 Restart=always
 RestartSec=3
-NoNewPrivileges=yes
+# Ingen NoNewPrivileges: terminalen i mobilen startas härifrån och ska kunna använda sudo
 # Ingen egen mount-namnrymd (PrivateTmp/ProtectHome): då hamnar USB-diskarna och Delat lager
 # bara i tjänstens egen vy och syns tomma för Media Server, SFTP och resten av servern.
 

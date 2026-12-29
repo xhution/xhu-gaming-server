@@ -3551,7 +3551,7 @@ def term_open(d, ip, cols, rows):
         term_seq[0] += 1
         tid = term_seq[0]
     port = 60000 + tid % 5000
-    env = {"TERM": "xterm-256color", "LANG": "sv_SE.UTF-8", "SSH_CONNECTION": f"{ip} {port} 127.0.0.1 0", "XHU_WEB_TERM": "1"}
+    env = {"TERM": "xterm-256color", "LANG": "C.UTF-8", "SSH_CONNECTION": f"{ip} {port} 127.0.0.1 0", "XHU_WEB_TERM": "1"}
     pid, fd = pty.fork()
     if pid == 0:     # barnet: inloggningsskal som xhu
         try:
