@@ -754,6 +754,39 @@ def app_cmd(aid, cmd):
         app_prog.pop(aid, None)
 
 
+_inner_cache = {}
+
+
+def inner_state(aid, unit):
+    c = _inner_cache.get(aid)
+    if not c or time.time() - c[0] > 5:
+        rc, out = sh(["podman", "exec", f"xhu-app-{aid}", "systemctl", "is-active", unit], 10)
+        c = (time.time(), out.strip().splitlines()[-1] if out.strip() else "unknown")
+        _inner_cache[aid] = c
+    return c[1]
+
+
+def app_logs(aid, a):
+    """De senaste raderna ur appens logg – för knappen Logg."""
+    if DRY:
+        return "DRY: ingen logg"
+    parts = []
+    for u in a.get("log_units", []):
+        rc, out = sh(["podman", "exec", f"xhu-app-{aid}", "journalctl", "-u", u, "-n", "80", "--no-pager", "-o", "short-iso"], 20)
+        parts.append(f"===== {u} =====\n" + (out.strip() or "(tomt)"))
+    if not parts:
+        for u in a["units"]:
+            name = u.replace(".container", "")
+            rc, out = sh(["podman", "logs", "--tail", "120", name], 20)
+            if rc != 0:
+                rc, out = sh(["journalctl", "-u", name + ".service", "-n", "120", "--no-pager", "-o", "short-iso"], 20)
+            parts.append(f"===== {name} =====\n" + (out.strip() or "(tomt)"))
+    txt = "\n\n".join(parts)
+    txt = re.sub(r"(github_pat_|ghp_)[A-Za-z0-9_]+", r"\1•••", txt)      # visa aldrig nycklar
+    txt = re.sub(r"(rcon_password|sv_setsteamaccount|sv_password|GH_TOKEN=|CC_PASSWORD=)(\s*)\S+", r"\1\2•••", txt)
+    return txt[-30000:]
+
+
 def apps_list(host):
     res = []
     for aid, a in catalog().items():
@@ -779,6 +812,11 @@ def apps_list(host):
                 pass
             if inner == "Klart":
                 inner = None
+        if running and a.get("inner_unit") and not DRY and aid not in app_jobs:
+            iu = inner_state(aid, a["inner_unit"])
+            if iu in ("inactive", "failed") and not (inner and inner.startswith(("Hämtar", "Installerar", "Laddar", "FEL"))):
+                state = "fel"
+                inner = a.get("inner_stopped", "Servern i appen är stoppad.") + (" Den har kraschat – tryck på Logg för att se varför." if iu == "failed" else "")
         prog = app_steam_progress(aid, a) if on else None
         if prog and aid not in app_prog:
             inner = prog_text(prog)
@@ -1285,6 +1323,10 @@ class H(BaseHTTPRequestHandler):
                 return self.send(401, {"error": "inte parad"})
             aid, act = str(data.get("id", "")), str(data.get("action", ""))
             a = catalog().get(aid)
+            if act == "logs":
+                if not a or not app_is_on(a):
+                    return self.send(400, {"error": "Appen är inte på"})
+                return self.send(200, {"log": app_logs(aid, a)})
             if act == "cmd":
                 cmd = next((c for c in a.get("commands", []) if c["id"] == str(data.get("cmd"))), None) if a else None
                 if not cmd or not app_is_on(a):

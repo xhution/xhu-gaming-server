@@ -100,5 +100,13 @@
       ]
     }
   ],
-  "panel": "http://{host}:3000"
+  "panel": "http://{host}:3000",
+  "inner_unit": "cs2",
+  "inner_stopped": "CS2 är stoppad i CS2 Manager – tryck på Starta om CS2.",
+  "log_units": [
+    "cs2",
+    "xhu-cs2m-setup",
+    "cs2cc",
+    "cs2agent"
+  ]
 }

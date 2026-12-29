@@ -119,6 +119,7 @@ async function loadApps() {
       if (a.state === 'på' && a.open && a.open.startsWith('steam:')) b.append(el('span', 'muted', 'Anslut i CS2: connect ' + a.open.replace('steam://connect/', '')));
       for (const c of a.commands || []) btn(c.label, '', () => act(a.id, 'cmd', { cmd: c.id }));
       if (a.settings.length || a.data_app) btn('Inställningar', '', () => showForm(w, a, 'settings'));
+      if (['på', 'fel', 'startar'].includes(a.state)) btn('Logg', '', () => showLog(w, a));
       if (a.state === 'pausad') btn('Slå på', 'lime', () => act(a.id, 'on'));
       else if (!a.job) btn('Stäng av', '', () => act(a.id, 'off'));
       btn('Ta bort', '', async () => {
@@ -176,6 +177,17 @@ function showForm(w, a, action) {
   no.addEventListener('click', () => { openForm = null; loadApps(); });
   b.append(ok, no); f.append(b);
   w.querySelector('.btns') && w.querySelector('.btns').remove(); w.append(f);
+}
+async function showLog(w, a) {
+  w.querySelector('.form')?.remove();
+  const f = el('div', 'form log'); openForm = a.id;
+  const pre = el('pre', 'logtxt', 'Hämtar loggen …'); f.append(el('label', null, 'Logg för ' + a.name), pre);
+  const b = el('div', 'btns');
+  const cp = el('button', null, 'Kopiera'); cp.addEventListener('click', () => navigator.clipboard?.writeText(pre.textContent).then(() => { cp.textContent = 'Kopierad'; }));
+  const up = el('button', null, 'Uppdatera'); const close = el('button', 'lime', 'Stäng');
+  const load = async () => { const r = await api('/api/apps', { method: 'POST', body: JSON.stringify({ id: a.id, action: 'logs' }) }); pre.textContent = r.ok ? r.j.log : (r.j.error || 'Kunde inte hämta loggen'); pre.scrollTop = pre.scrollHeight; };
+  up.addEventListener('click', load); close.addEventListener('click', () => { openForm = null; f.remove(); loadApps(); });
+  b.append(cp, up, close); f.append(b); w.append(f); load();
 }
 async function act(id, action, extra = {}) {
   const r = await api('/api/apps', { method: 'POST', body: JSON.stringify({ id, action, ...extra }) });
