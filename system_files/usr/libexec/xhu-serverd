@@ -1040,6 +1040,37 @@ def ips():
         return []
 
 
+# ---------- delade mappar (det parade datorer ser i Dolphin) ----------
+FILER = os.environ.get("XHU_SERVER_FILER", "/var/srv/xhu/Filer")
+SHARE_ICONS = {"Media": "folder-videos", "Klipp": "folder-video", "Inspelningar": "folder-video", "Inkommande": "folder-download",
+               "Backup": "folder-sync", "Lager": "drive-multidisk", "USB": "drive-removable-media"}
+
+
+def shares():
+    """Alla delade mappar: Filer, mapparna i den, Delat lager och varje monterad USB-disk.
+    Sökvägarna är som de syns över SFTP (/Filer/…)."""
+    out = [{"name": "Filer", "path": "/Filer", "icon": "network-server", "kind": "root"}]
+    try:
+        names = sorted(os.listdir(FILER), key=str.lower)
+    except OSError:
+        names = []
+    for n in names:
+        full = os.path.join(FILER, n)
+        if n.startswith(".") or not os.path.isdir(full) or n == "USB":
+            continue
+        if n == os.path.basename(POOL_DIR) and not os.path.ismount(full):
+            continue       # lagret är avstängt – en tom mapp
+        out.append({"name": "Delat lager" if n == os.path.basename(POOL_DIR) else n, "path": "/Filer/" + n,
+                    "icon": SHARE_ICONS.get(n, "folder-network"), "kind": "pool" if n == os.path.basename(POOL_DIR) else "folder"})
+    for d in usb_scan():
+        for v in d["vols"]:
+            if v["mounted"] and v.get("mountpoint", "").startswith(USB_ROOT + "/"):
+                out.append({"name": v["name"], "path": "/Filer/USB/" + os.path.basename(v["mountpoint"]),
+                            "icon": "drive-removable-media-usb", "kind": "usb", "ro": bool(v["ro"]),
+                            "free": v.get("free"), "size": v.get("size")})
+    return out
+
+
 # ---------- SSH: vem är inloggad, och vad händer i terminalen ----------
 ssh_sessions = {}      # (ip, port) -> {"user", "device", "kind", "since", "last_cmd"}
 SSH_ACCEPT_RE = re.compile(r"Accepted (\w+) for (\S+) from (\S+) port (\d+) ssh2(?:: \S+ (SHA256:\S+))?")
@@ -1437,6 +1468,10 @@ class H(BaseHTTPRequestHandler):
                         x["seen"] = int(now())
                 save_devices(devs)
             return self.send(200, status())
+        if path == "/api/shares":
+            if not find_device(self.token()):
+                return self.send(401, {"error": "inte parad"})
+            return self.send(200, {"shares": shares(), "sftp": ssh_conf()["sftp"]})
         if path == "/api/ssh":
             if not find_device(self.token()):
                 return self.send(401, {"error": "inte parad"})
