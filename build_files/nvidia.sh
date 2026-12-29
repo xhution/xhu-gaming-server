@@ -50,12 +50,17 @@ Description=xhu gaming server – gör grafikkortet tillgängligt för appar (CD
 After=systemd-modules-load.service
 Before=xhu-serverd.service
 ConditionPathExists=/usr/bin/nvidia-ctk
+StartLimitIntervalSec=600
+StartLimitBurst=6
 
 [Service]
 Type=oneshot
-ExecStartPre=-/usr/bin/nvidia-smi -L
+# drivrutinen kan ta en stund att bli klar efter start – vänta upp till en minut på den
+ExecStartPre=/usr/bin/bash -c 'for i in $(seq 1 60); do /usr/bin/nvidia-smi -L >/dev/null 2>&1 && exit 0; sleep 1; done; exit 0'
 ExecStart=/usr/bin/nvidia-ctk cdi generate --output=/etc/cdi/nvidia.yaml
 RemainAfterExit=yes
+Restart=on-failure
+RestartSec=30
 
 [Install]
 WantedBy=multi-user.target
