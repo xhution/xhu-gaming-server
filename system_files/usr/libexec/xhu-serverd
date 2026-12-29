@@ -47,7 +47,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.10.0"   # höj vid varje ny funktion: 0.10.0 = egen adress via Cloudflare Tunnel
+VERSION = "0.11.0"   # höj vid varje ny funktion: 0.11.0 = en CS2-server (CS2 Manager) med RCON- och serverlösenord
 PORT = int(os.environ.get("XHU_SERVER_PORT", "8484"))
 TLS_PORT = int(os.environ.get("XHU_SERVER_TLS_PORT", "8443"))
 # Cloudflare Tunnel lämnar trafiken här (bara på 127.0.0.1). Den räknas aldrig som serverns egen skärm.
@@ -848,6 +848,8 @@ def apps_list(host):
     for aid, a in catalog().items():
         st = app_settings(aid)
         installed = st is not None
+        if a.get("retired") and not installed:
+            continue     # utfasad app: syns bara för den som redan har den installerad
         on = installed and app_is_on(a)
         state = "pågår" if aid in app_jobs else ("av" if not installed else "på" if on else "pausad")
         running = None
@@ -2057,6 +2059,8 @@ class H(BaseHTTPRequestHandler):
                     o = catalog().get(other)
                     if o and app_settings(other) is not None and app_is_on(o):
                         return self.send(400, {"error": f"Stäng av {o['name']} först – båda använder port {a.get('port')}."})
+            if act == "install" and a.get("retired"):
+                return self.send(400, {"error": a.get("retired")})
             if act == "install":
                 for s_ in a.get("settings", []):
                     if s_.get("required") and not str((data.get("settings") or {}).get(s_["key"], "")).strip():

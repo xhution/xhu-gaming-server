@@ -1,7 +1,7 @@
 {
   "id": "cs2m",
-  "name": "CS2 Manager (ditt eget)",
-  "desc": "Ditt eget CS2 Manager med profiler (AIM, Headshot, USP, Deathmatch, Retake, Practice, Duels, Competitive), CounterStrikeSharp-plugins och kartrotation.",
+  "name": "CS2-server (CS2 Manager)",
+  "desc": "Din CS2-server med CS2 Manager: profiler (Competitive, AIM, Headshot, USP, Deathmatch, Retake, Practice, Duels), CounterStrikeSharp-plugin, kartrotation och CS2-panelen.",
   "port": 27015,
   "open": "steam://connect/{host}:27015",
   "ports": [
@@ -22,11 +22,8 @@
   "data_owner_dirs": [
     "home"
   ],
-  "conflicts": [
-    "cs2"
-  ],
   "status_file": "state/xhu-status",
-  "note": "Hämtar ditt CS2 Manager från ditt privata repo xhution/xhu-cs2-manager med GitHub-nyckeln nedan, och installerar CS2 (cirka 60 GB, kan ta en timme).",
+  "note": "Hämtar CS2 Manager från ditt privata repo xhution/xhu-cs2-manager med GitHub-nyckeln nedan och laddar ner CS2 (cirka 60 GB, kan ta en timme). Allt du fyller i här kan ändras senare under Inställningar.",
   "settings": [
     {
       "key": "GH_TOKEN",
@@ -40,6 +37,20 @@
       "key": "NAME",
       "label": "Serverns namn",
       "default": "xhu gaming"
+    },
+    {
+      "key": "RCON",
+      "label": "RCON-lösenord (för konsolen på distans)",
+      "default": "",
+      "secret": true,
+      "help": "Tomt = ett långt slumpat lösenord. Tillåtna tecken: a–z, A–Z, 0–9 och - _ . ! @ # % + = : (inga mellanslag eller citattecken)."
+    },
+    {
+      "key": "SVPW",
+      "label": "Lösenord för att gå in på servern",
+      "default": "",
+      "secret": true,
+      "help": "Tomt = alla som har adressen kommer in. Spelarna skriver: connect 192.168.0.53:27015; password DITTLÖSENORD"
     },
     {
       "key": "CC_PASSWORD",
@@ -94,9 +105,16 @@
     },
     {
       "id": "css",
-      "label": "Installera CounterStrikeSharp",
+      "label": "Uppdatera plugin (Metamod + CounterStrikeSharp)",
       "args": [
         "css"
+      ]
+    },
+    {
+      "id": "check",
+      "label": "Kontrollera installationen",
+      "args": [
+        "check"
       ]
     }
   ],
@@ -108,5 +126,8 @@
     "xhu-cs2m-setup",
     "cs2cc",
     "cs2agent"
+  ],
+  "conflicts": [
+    "cs2"
   ]
 }

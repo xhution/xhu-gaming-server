@@ -1,7 +1,7 @@
 {
   "id": "cs2",
-  "name": "CS2-server",
-  "desc": "Din egen Counter-Strike 2-server som står uppe dygnet runt – för dig och kompisarna.",
+  "name": "CS2-server (gammal)",
+  "desc": "Utfasad. Ta bort den och installera CS2-server (CS2 Manager) i stället – den har profiler, plugin och panel.",
   "port": 27015,
   "open": "steam://connect/{host}:27015",
   "ports": [
@@ -9,7 +9,8 @@
     "27015/udp",
     "27020/udp"
   ],
-  "min_free_gb": 65, "steam_container": "xhu-app-cs2",
+  "min_free_gb": 65,
+  "steam_container": "xhu-app-cs2",
   "data": [
     "server"
   ],
@@ -59,5 +60,6 @@
   ],
   "conflicts": [
     "cs2m"
-  ]
+  ],
+  "retired": "Den här appen är utfasad – installera CS2-server (CS2 Manager) i stället."
 }

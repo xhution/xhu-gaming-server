@@ -40,21 +40,36 @@ fi
 M="$DIR/linux/cs2manager.sh"
 [ -f "$M" ] || { say "FEL: hittar inte linux/cs2manager.sh i repot."; exit 1; }
 
-if [ ! -s /var/lib/cs2m/cs2manager.conf ]; then
+C=/var/lib/cs2m/cs2manager.conf
+pwok() { [[ -z "$1" || "$1" =~ ^[A-Za-z0-9_.!@#%+=:-]{4,64}$ ]]; }
+pwok "${RCON:-}" || { say "FEL: RCON-lösenordet får bara ha a–z, A–Z, 0–9 och - _ . ! @ # % + = : (4–64 tecken). Ändra under Inställningar."; exit 1; }
+pwok "${SVPW:-}" || { say "FEL: serverlösenordet får bara ha a–z, A–Z, 0–9 och - _ . ! @ # % + = : (4–64 tecken). Ändra under Inställningar."; exit 1; }
+
+if [ ! -s "$C" ] || ! grep -q '^RCON=.' "$C" || [ ! -x /home/cs2/server/game/bin/linuxsteamrt64/cs2 ]; then
+  # första gången – eller en installation som avbröts: kör om (SteamCMD fortsätter där den slutade)
   say "Installerar CS2 (cirka 60 GB första gången – kan ta en timme) …"
-  # svaren på frågorna: servernamn, GSLT, profil, installera SSH (nej – servern har redan SSH)
-  # utskriften sparas i appens mapp så att xhu kan visa hur långt nedladdningen har kommit
-  : > /var/lib/cs2m/xhu-steam.log
-  printf '%s\n%s\n%s\nn\n' "${NAME:-xhu gaming}" "${GSLT:-}" "${PROFILE:-competitive}" | \
-    PORT="${PORT:-27015}" MAXP="${MAXP:-16}" bash "$M" install 2>&1 | tee -a /var/lib/cs2m/xhu-steam.log
+  : > /var/lib/cs2m/xhu-steam.log    # utskriften visas som förlopp i xhu
+  if ! CS2M_NONINTERACTIVE=1 CS2M_NAME="${NAME:-xhu gaming}" CS2M_GSLT="${GSLT:-}" CS2M_PROFILE="${PROFILE:-competitive}" \
+       CS2M_RCON="${RCON:-}" CS2M_SVPW="${SVPW:-}" CS2M_PORT="${PORT:-27015}" CS2M_MAXP="${MAXP:-16}" \
+       bash "$M" install 2>&1 | tee -a /var/lib/cs2m/xhu-steam.log; then
+    why=$(grep -E '^FEL:' /var/lib/cs2m/xhu-steam.log | tail -1)
+    say "${why:-FEL: installationen avbröts – tryck på Logg. Den fortsätter nästa gång appen startar.}"; exit 1
+  fi
   say "Klart"
 else
   # ändrade inställningar från xhu
-  sed -i -E "s/^MAXP=.*/MAXP=${MAXP:-16}/; s/^GSLT=.*/GSLT=${GSLT:-}/; s/^PORT=.*/PORT=${PORT:-27015}/" /var/lib/cs2m/cs2manager.conf
-  grep -q '^SERVERNAME=' /var/lib/cs2m/cs2manager.conf && \
-    sed -i -E "s/^SERVERNAME=.*/SERVERNAME=\"${NAME//\//\\/}\"/" /var/lib/cs2m/cs2manager.conf
-  cur=$(grep -E '^PROFILE=' /var/lib/cs2m/cs2manager.conf | cut -d= -f2 || true)
+  before=$(md5sum < "$C")
+  bash "$M" set name "${NAME:-xhu gaming}" >/dev/null
+  bash "$M" set maxp "${MAXP:-16}" >/dev/null || true
+  bash "$M" set gslt "${GSLT:-}" >/dev/null || true
+  bash "$M" set svpw "${SVPW:-}" >/dev/null
+  [ -n "${RCON:-}" ] && bash "$M" set rcon "$RCON" >/dev/null     # tomt = behåll det slumpade
+  cur=$(grep -E '^PROFILE=' "$C" | cut -d= -f2 || true)
   if [ -n "${PROFILE:-}" ] && [ "$PROFILE" != "$cur" ]; then bash "$M" profile "$PROFILE" || true; fi
+  # CS2 startade samtidigt med containern – starta om så att nya inställningar gäller
+  [ "$(md5sum < "$C")" = "$before" ] || systemctl restart --no-block cs2 || true
+  css_ok=$(bash "$M" check 2>/dev/null | grep -c 'Metamod/CounterStrikeSharp saknas' || true)
+  [ "$css_ok" = 0 ] || { say "Installerar plugin (Metamod + CounterStrikeSharp) …"; bash "$M" css || true; }
   say "Klart"
 fi
 
