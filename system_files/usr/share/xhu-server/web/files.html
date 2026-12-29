@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="sv">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0a0a0a">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<link rel="icon" href="logo.png">
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="sub.css">
+<title>Filer – xhu gaming server</title>
+</head>
+<body class="sub">
+<header><a class="back" href="/">‹</a><img class="logo" src="logo.png" alt=""><div><div class="lbl">XHU SERVER</div><h1>Filer</h1></div>
+<span class="st" id="space"></span></header>
+<main>
+  <div id="msg" class="msg" hidden></div>
+  <div class="card">
+    <div class="crumbs" id="crumbs"></div>
+    <div class="ctrl">
+      <button class="lime" id="upb">Ladda upp</button><button id="mk">Ny mapp</button><button id="re">Uppdatera</button>
+      <input type="file" id="upf" multiple hidden>
+    </div>
+    <div id="ups"></div>
+    <div id="list"></div>
+  </div>
+  <p class="muted">Samma filer som du når med SFTP: Media, Klipp, Backup, USB-diskarna och Delat lager. Uppladdade filer skriver aldrig över något – finns namnet redan får den nya filen (2) i slutet.</p>
+</main>
+<script src="files.js"></script>
+</body>
+</html>

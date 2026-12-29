@@ -36,6 +36,7 @@ import shutil
 import socket
 import ssl
 import base64
+import urllib.parse
 import urllib.request
 import glob
 import signal
@@ -1188,6 +1189,10 @@ def ssh_live():
                     "kind": sess.get("kind") or ("filer" if user == "xhudata" else "terminal" if user else "loggar in"),
                     "device": sess.get("device") or (d["name"] if d else ip), "since": sess.get("since"),
                     "last_cmd": sess.get("last_cmd", "")})
+    for (ip_, port_), sess in list(ssh_sessions.items()):     # terminaler i webbläsaren
+        if sess.get("web"):
+            out.append({"id": f"web:{sess['web']}", "ip": ip_, "pid": 0, "user": sess["user"], "kind": "terminal (webb)",
+                        "device": sess["device"], "since": sess["since"], "last_cmd": sess.get("last_cmd", "")})
     return out
 
 
@@ -1200,6 +1205,13 @@ def ssh_state():
 
 
 def ssh_kick(sid):
+    if str(sid).startswith("web:"):
+        t = terms.get(int(str(sid)[4:] or 0))
+        if t and t["alive"]:
+            term_close(t)
+            add_event("ssh", f"{t['name']} kopplades från", "Terminalen i webben stängdes.")
+            return True
+        return False
     for x in ssh_live():
         if x["id"] == sid and x["pid"]:
             try:
@@ -1423,8 +1435,10 @@ class H(BaseHTTPRequestHandler):
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
         if ctype.startswith("text/html"):
+            # terminalen (xterm.js) lägger sina färger i ett <style>-element
+            style = "style-src 'self' 'unsafe-inline'" if self.path.split("?")[0] == "/terminal" else "style-src 'self'"
             self.send_header("Content-Security-Policy",
-                             "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; "
+                             f"default-src 'self'; img-src 'self' data:; {style}; script-src 'self'; "
                              "connect-src 'self'; frame-ancestors 'none'")
         for k, v in (extra or {}).items():
             self.send_header(k, v)
@@ -1438,7 +1452,7 @@ class H(BaseHTTPRequestHandler):
 
     def body(self):
         n = int(self.headers.get("Content-Length") or 0)
-        if n > MAX_BODY:
+        if n > (65536 if self.path.startswith("/api/term/in") else MAX_BODY):
             raise ValueError("för stor")
         try:
             return json.loads(self.rfile.read(n) or b"{}")
@@ -1449,7 +1463,10 @@ class H(BaseHTTPRequestHandler):
         safe = {"": "index.html", "index.html": "index.html", "app.js": "app.js", "style.css": "style.css",
                 "logo.png": "logo.png", "Inter-Regular.otf": "Inter-Regular.otf", "Inter-Bold.otf": "Inter-Bold.otf",
                 "Inter-Black.otf": "Inter-Black.otf", "manifest.json": "manifest.json",
-                "kiosk": "kiosk.html", "kiosk.js": "kiosk.js", "kiosk.css": "kiosk.css"}
+                "kiosk": "kiosk.html", "kiosk.js": "kiosk.js", "kiosk.css": "kiosk.css",
+                "terminal": "terminal.html", "terminal.js": "terminal.js", "filer": "files.html", "files.js": "files.js",
+                "sub.css": "sub.css", "vendor/xterm.js": "vendor/xterm.js", "vendor/xterm.css": "vendor/xterm.css",
+                "vendor/addon-fit.js": "vendor/addon-fit.js"}
         name = safe.get(rel)
         if not name:
             return self.send(404, {"error": "finns inte"})
@@ -1463,6 +1480,147 @@ class H(BaseHTTPRequestHandler):
 
     def do_HEAD(self):
         self.do_GET()
+
+    # ----- terminal och filer i webben -----
+    def query(self):
+        return {k: v[0] for k, v in urllib.parse.parse_qs(self.path.partition("?")[2]).items()}
+
+    def web_get(self, path):
+        if path.startswith("/api/files/dl/"):
+            tk = dl_tickets.pop(path.rsplit("/", 1)[1], None)
+            if not tk or time.time() > tk["until"]:
+                return self.send(404, {"error": "Länken har gått ut – tryck på filen igen."})
+            p = tk["path"]
+            try:
+                size = os.path.getsize(p)
+                f = open(p, "rb")
+            except OSError:
+                return self.send(404, {"error": "Filen finns inte"})
+            name = os.path.basename(p)
+            self.send_response(200)
+            self.send_header("Content-Type", "application/octet-stream")
+            self.send_header("Content-Length", str(size))
+            self.send_header("Content-Disposition", "attachment; filename*=UTF-8''" + urllib.parse.quote(name))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            with f:
+                try:
+                    shutil.copyfileobj(f, self.wfile, 1024 * 1024)
+                except (BrokenPipeError, ConnectionResetError):
+                    pass
+            return
+        d = find_device(self.token())
+        if not d:
+            return self.send(401, {"error": "inte parad"})
+        q = self.query()
+        if path == "/api/term/out":
+            t = term_get(d, q.get("id"))
+            if not t:
+                return self.send(404, {"error": "Terminalen är stängd"})
+            try:
+                since = int(q.get("since") or 0)
+            except ValueError:
+                since = 0
+            return self.send(200, term_out(t, since))
+        if path == "/api/files/list":
+            if not ssh_conf()["sftp"] and d["id"] != "local":
+                return self.send(403, {"error": "Filer (SFTP) är avstängt – slå på det under SSH och SFTP."})
+            try:
+                return self.send(200, files_list(q.get("path", "/")))
+            except (OSError, FileNotFoundError) as e:
+                return self.send(404, {"error": str(e)})
+        return self.send(404, {"error": "finns inte"})
+
+    def web_post(self, path, data, ip):
+        d = find_device(self.token())
+        if not d:
+            return self.send(401, {"error": "inte parad"})
+        if path == "/api/term/open":
+            ok, why = term_allowed(d)
+            if not ok:
+                return self.send(403, {"error": why})
+            if sum(1 for t in terms.values() if t["alive"] and t["dev"] == d["id"]) >= 4:
+                return self.send(429, {"error": "Du har redan fyra terminaler öppna."})
+            return self.send(200, {"id": term_open(d, ip, data.get("cols", 80), data.get("rows", 24))})
+        if path.startswith("/api/term/"):
+            t = term_get(d, data.get("id"))
+            if not t or not t["alive"]:
+                return self.send(404, {"error": "Terminalen är stängd"})
+            if path == "/api/term/in":
+                try:
+                    os.write(t["fd"], str(data.get("data", "")).encode("utf-8", "replace"))
+                except OSError:
+                    return self.send(410, {"error": "Terminalen är stängd"})
+            elif path == "/api/term/resize":
+                term_size(t["fd"], data.get("cols", 80), data.get("rows", 24))
+            elif path == "/api/term/close":
+                term_close(t)
+            return self.send(200, {"ok": True})
+        if not ssh_conf()["sftp"] and d["id"] != "local":
+            return self.send(403, {"error": "Filer (SFTP) är avstängt – slå på det under SSH och SFTP."})
+        if path == "/api/files/ticket":
+            p = files_path(data.get("path"))
+            if not p or not os.path.isfile(p):
+                return self.send(404, {"error": "Filen finns inte"})
+            tk = secrets.token_urlsafe(24)
+            dl_tickets[tk] = {"path": p, "until": time.time() + 120}
+            return self.send(200, {"url": "/api/files/dl/" + tk})
+        if path == "/api/files/op":
+            try:
+                res = files_op(data)
+            except (OSError, ValueError, PermissionError) as e:
+                msg = e.strerror if isinstance(e, OSError) and e.strerror and not str(e).startswith(("Disken", "Det", "Mappen")) else str(e)
+                return self.send(400, {"error": msg})
+            add_event("files", f"{d['name']}: {({'mkdir': 'ny mapp', 'rename': 'bytte namn', 'delete': 'raderade'}).get(data.get('op'), '')}",
+                      str(data.get("path", ""))[:120])
+            return self.send(200, {"ok": True, "path": res})
+        return self.send(404, {"error": "finns inte"})
+
+    def files_upload(self):
+        d = find_device(self.token())
+        if not d:
+            return self.send(401, {"error": "inte parad"})
+        if not ssh_conf()["sftp"] and d["id"] != "local":
+            return self.send(403, {"error": "Filer (SFTP) är avstängt."})
+        q = self.query()
+        folder = files_path(q.get("path", "/"))
+        name = os.path.basename(str(q.get("name", "")).replace("\\", "/")).strip()
+        n = int(self.headers.get("Content-Length") or 0)
+        if not folder or not os.path.isdir(folder) or not name or name.startswith("."):
+            return self.send(400, {"error": "Fel mapp eller filnamn"})
+        if mount_ro_path(folder):
+            return self.send(400, {"error": "Disken är skrivskyddad."})
+        try:
+            if shutil.disk_usage(folder).free < n + 512 * 2**20:
+                return self.send(507, {"error": "Det finns inte plats på disken."})
+        except OSError:
+            pass
+        dest = os.path.join(folder, name)
+        base, ext = os.path.splitext(name)
+        i = 2
+        while os.path.exists(dest):          # skriv aldrig över – lägg till (2), (3) …
+            dest = os.path.join(folder, f"{base} ({i}){ext}")
+            i += 1
+        tmp = os.path.join(folder, f".xhu-upload-{secrets.token_hex(4)}")
+        left = n
+        try:
+            with open(tmp, "wb") as f:
+                while left > 0:
+                    chunk = self.rfile.read(min(1024 * 1024, left))
+                    if not chunk:
+                        raise OSError("avbruten")
+                    f.write(chunk)
+                    left -= len(chunk)
+            os.replace(tmp, dest)
+            files_owner(dest)
+        except OSError as e:
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+            return self.send(500, {"error": "Uppladdningen misslyckades: " + str(e)})
+        add_event("files", f"{d['name']} laddade upp en fil", files_rel(dest))
+        return self.send(200, {"ok": True, "path": files_rel(dest)})
 
     def do_GET(self):
         path = self.path.split("?", 1)[0]
@@ -1481,6 +1639,8 @@ class H(BaseHTTPRequestHandler):
                         x["seen"] = int(now())
                 save_devices(devs)
             return self.send(200, status())
+        if path.startswith("/api/term/") or path.startswith("/api/files/"):
+            return self.web_get(path)
         if path == "/api/care":
             if not find_device(self.token()):
                 return self.send(401, {"error": "inte parad"})
@@ -1549,11 +1709,15 @@ class H(BaseHTTPRequestHandler):
 
     def do_POST(self):
         path = self.path.split("?", 1)[0]
+        if path == "/api/files/up":
+            return self.files_upload()
         try:
             data = self.body()
         except ValueError:
             return self.send(413, {"error": "för stor"})
         ip = self.client_address[0]
+        if path.startswith("/api/term/") or path.startswith("/api/files/"):
+            return self.web_post(path, data, ip)
         if path == "/api/pair":
             with lock:
                 t = now()
@@ -1683,7 +1847,7 @@ class H(BaseHTTPRequestHandler):
                     sh(["systemctl", "enable", "--now", "sshd.service"], 30)
                 if "shell" in data and not c["shell"]:    # terminalen av: koppla även från de som är inne
                     for x in ssh_live():
-                        if x["kind"] == "terminal":
+                        if x["kind"].startswith("terminal"):
                             ssh_kick(x["id"])
                 if "sftp" in data and not c["sftp"]:
                     for x in ssh_live():
@@ -3313,12 +3477,240 @@ def cs2_care_loop():
         time.sleep(60)
 
 
+# ====================================================================================================
+# ---------- terminal och filer i webbläsaren (mobilen) ----------
+import fcntl
+import pty
+import struct
+import termios
+
+terms = {}            # id -> {pid, fd, buf, seq, dev, name, ip, last, alive, cond}
+term_seq = [0]
+TERM_BUF = 256 * 1024
+
+
+def term_allowed(d):
+    if not d:
+        return False, "inte parad"
+    if d.get("id") == "local":
+        return True, ""
+    if not ssh_conf()["shell"]:
+        return False, "Terminalen är avstängd – slå på Terminal (SSH) under SSH och SFTP."
+    full = next((x for x in load_devices() if x.get("id") == d.get("id")), None)
+    if not full or not full.get("shell"):
+        return False, "Den här enheten får inte använda terminalen – välj Ja vid den under SSH och SFTP."
+    return True, ""
+
+
+def term_open(d, ip, cols, rows):
+    with lock:
+        term_seq[0] += 1
+        tid = term_seq[0]
+    port = 60000 + tid % 5000
+    env = {"TERM": "xterm-256color", "LANG": "sv_SE.UTF-8", "SSH_CONNECTION": f"{ip} {port} 127.0.0.1 0", "XHU_WEB_TERM": "1"}
+    pid, fd = pty.fork()
+    if pid == 0:     # barnet: inloggningsskal som xhu
+        try:
+            if DRY:      # provkörning utan användaren xhu
+                os.execvpe("bash", ["bash", "-i"], {**env, "PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "HOME": "/tmp", "PS1": "xhu $ "})
+            os.execvpe("runuser", ["runuser", "-l", SHELL_USER, "-w", "SSH_CONNECTION,XHU_WEB_TERM,LANG"],
+                       {**env, "PATH": "/usr/sbin:/usr/bin:/sbin:/bin"})
+        finally:
+            os._exit(127)
+    term_size(fd, cols, rows)
+    t = {"id": tid, "pid": pid, "fd": fd, "buf": bytearray(), "seq": 0, "dev": d["id"], "name": d["name"], "ip": ip,
+         "last": time.time(), "alive": True, "cond": threading.Condition(), "since": int(now())}
+    terms[tid] = t
+    ssh_sessions[(ip, port)] = {"user": SHELL_USER, "device": d["name"], "kind": "terminal (webb)", "since": int(now()),
+                                "last_cmd": "", "ip": ip, "port": port, "web": tid}
+
+    def reader():
+        while True:
+            try:
+                chunk = os.read(fd, 65536)
+            except OSError:
+                chunk = b""
+            if not chunk:
+                break
+            with t["cond"]:
+                t["buf"] += chunk
+                if len(t["buf"]) > TERM_BUF:
+                    del t["buf"][:len(t["buf"]) - TERM_BUF]
+                t["seq"] += len(chunk)
+                t["cond"].notify_all()
+        with t["cond"]:
+            t["alive"] = False
+            t["cond"].notify_all()
+        try:
+            os.waitpid(pid, 0)
+        except OSError:
+            pass
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+        ssh_sessions.pop((ip, port), None)
+        add_event("ssh", f"{d['name']} stängde terminalen", "")
+    threading.Thread(target=reader, daemon=True).start()
+    add_event("ssh", f"{d['name']} öppnade terminalen", "I webbläsaren (mobilen)")
+    return tid
+
+
+def term_size(fd, cols, rows):
+    try:
+        fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", max(5, min(500, int(rows))), max(10, min(500, int(cols))), 0, 0))
+    except (OSError, ValueError):
+        pass
+
+
+def term_get(d, tid):
+    t = terms.get(int(tid or 0))
+    if not t or (t["dev"] != d["id"] and d["id"] != "local"):
+        return None
+    t["last"] = time.time()
+    return t
+
+
+def term_out(t, since, wait=20):
+    with t["cond"]:
+        if t["seq"] <= since and t["alive"]:
+            t["cond"].wait(wait)
+        start = t["seq"] - len(t["buf"])
+        frm = max(since, start)
+        data = bytes(t["buf"][frm - start:])
+        return {"seq": t["seq"], "data": base64.b64encode(data).decode(), "alive": t["alive"]}
+
+
+def term_close(t):
+    try:
+        os.kill(t["pid"], signal.SIGHUP)
+    except OSError:
+        pass
+
+
+def term_reaper():
+    while True:
+        time.sleep(60)
+        for tid, t in list(terms.items()):
+            if t["alive"] and time.time() - t["last"] > 1800:     # ingen har tittat på 30 min
+                term_close(t)
+            if not t["alive"] and time.time() - t["last"] > 120:
+                terms.pop(tid, None)
+
+
+# filer (samma som SFTP: allt under /var/srv/xhu/Filer)
+dl_tickets = {}
+
+
+def files_path(rel):
+    """Säker sökväg under Filer. None om den hamnar utanför."""
+    rel = "/" + str(rel or "").strip().lstrip("/")
+    full = os.path.normpath(os.path.join(FILER, rel.lstrip("/")))
+    root = os.path.normpath(FILER)
+    if full != root and not full.startswith(root + "/"):
+        return None
+    real = os.path.realpath(full)
+    if real != os.path.realpath(root) and not real.startswith(os.path.realpath(root) + "/"):
+        return None
+    return full
+
+
+def files_rel(full):
+    r = os.path.relpath(full, FILER)
+    return "/" if r == "." else "/" + r
+
+
+def files_list(rel):
+    p = files_path(rel)
+    if not p or not os.path.isdir(p):
+        raise FileNotFoundError("Mappen finns inte.")
+    out = []
+    with os.scandir(p) as it:
+        for e in it:
+            if e.name.startswith("."):
+                continue
+            try:
+                st = e.stat(follow_symlinks=True)
+            except OSError:
+                continue
+            isdir = e.is_dir(follow_symlinks=True)
+            out.append({"name": e.name, "dir": isdir, "size": 0 if isdir else st.st_size, "mtime": int(st.st_mtime)})
+    out.sort(key=lambda x: (not x["dir"], x["name"].lower()))
+    try:
+        du = shutil.disk_usage(p)
+        space = {"free": du.free, "total": du.total}
+    except OSError:
+        space = {}
+    return {"path": files_rel(p), "entries": out[:5000], "ro": mount_ro_path(p), **space}
+
+
+def mount_ro_path(p):
+    best, ro = "", False
+    try:
+        for line in open("/proc/self/mounts"):
+            f = line.split()
+            mp = f[1].replace("\\040", " ")
+            if (p == mp or p.startswith(mp.rstrip("/") + "/")) and len(mp) > len(best):
+                best, ro = mp, "ro" in f[3].split(",")
+    except OSError:
+        pass
+    return ro
+
+
+def files_owner(path):
+    try:
+        import pwd
+        pw = pwd.getpwnam("xhudata")
+        os.chown(path, pw.pw_uid, pw.pw_gid)
+    except (KeyError, OSError, ImportError):
+        pass
+
+
+def files_op(data):
+    op = data.get("op")
+    p = files_path(data.get("path"))
+    if not p:
+        raise PermissionError("Utanför Filer.")
+    if p == os.path.normpath(FILER):
+        raise PermissionError("Filer själv kan inte ändras.")
+    if mount_ro_path(os.path.dirname(p) if op != "mkdir" else p):
+        raise PermissionError("Disken är skrivskyddad.")
+    name = str(data.get("name") or "").strip()
+    if op in ("mkdir", "rename") and (not name or "/" in name or name in (".", "..") or len(name) > 200):
+        raise ValueError("Ogiltigt namn.")
+    if op == "mkdir":
+        q = os.path.join(p, name)
+        os.mkdir(q)
+        files_owner(q)
+        return files_rel(q)
+    if op == "rename":
+        q = os.path.join(os.path.dirname(p), name)
+        if os.path.exists(q):
+            raise FileExistsError("Det finns redan något med det namnet.")
+        os.rename(p, q)
+        return files_rel(q)
+    if op in ("delete", "rename") and os.path.normpath(os.path.dirname(p)) in (os.path.normpath(FILER), os.path.normpath(USB_ROOT)):
+        raise PermissionError("Mapparna direkt i Filer och USB-diskarna kan inte raderas eller byta namn här.")
+    if op == "delete":
+        if os.path.ismount(p):
+            raise PermissionError("Det här är en disk – mata ut den under USB-diskar i stället.")
+        if os.path.isdir(p) and not os.path.islink(p):
+            for root_, dirs, _ in os.walk(p):
+                if any(os.path.ismount(os.path.join(root_, x)) for x in dirs):
+                    raise PermissionError("Mappen innehåller en disk – mata ut den först.")
+            shutil.rmtree(p)
+        else:
+            os.remove(p)
+        return files_rel(os.path.dirname(p))
+    raise ValueError("Okänd åtgärd.")
+
+
 def main():
     global LOCAL_TOKEN
     os.makedirs(STATE, exist_ok=True)
     LOCAL_TOKEN = write_local_token()
     threading.Thread(target=ssh_watch, daemon=True).start()
-    for fn in (smart_loop, srvb_loop, power_loop, cs2_care_loop):
+    for fn in (smart_loop, srvb_loop, power_loop, cs2_care_loop, term_reaper):
         threading.Thread(target=fn, daemon=True).start()
     try:
         os.remove(os.path.join(RUN, "releasing"))

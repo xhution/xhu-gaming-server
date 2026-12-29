@@ -454,6 +454,10 @@ function renderSsh(j) {
       if (!q.ok) alert(q.j.error || 'Det gick inte'); else renderSsh(q.j); });
     row.append(left, t); box.append(row);
   };
+  const open = el('div', 'ctrl');
+  const ot = el('a', 'btn lime', 'Öppna terminal'); ot.href = '/terminal';
+  const of = el('a', 'btn', 'Öppna filer'); of.href = '/filer';
+  open.append(ot, of); box.append(open);
   sw('Filer (SFTP)', j.sftp, 'sftp', `sftp://${j.files_user}@${host}/Filer – parade datorer kommer åt filerna`);
   sw('Terminal (SSH)', j.shell, 'shell', j.shell ? `ssh ${j.user}@${host} – bara enheter som fått lov nedan` : 'Av – ingen kan logga in i terminalen');
   box.append(el('div', 'lbl sub', 'ANSLUTNA NU'));
@@ -469,8 +473,8 @@ function renderSsh(j) {
   box.append(el('div', 'lbl sub', 'FÅR ANVÄNDA TERMINALEN'));
   for (const d of j.devices) {
     const row = el('div', 'item'); const left = el('div');
-    left.append(el('b', null, d.name), el('div', 'muted', d.has_key ? 'har en SSH-nyckel' : 'ingen SSH-nyckel än'));
-    const t = el('button', d.shell ? 'lime' : '', d.shell ? 'Ja' : 'Nej'); t.disabled = !d.has_key;
+    left.append(el('b', null, d.name), el('div', 'muted', d.has_key ? 'terminalen här och med SSH' : 'terminalen här i webben (ingen SSH-nyckel)'));
+    const t = el('button', d.shell ? 'lime' : '', d.shell ? 'Ja' : 'Nej');
     t.addEventListener('click', async () => { const q = await api('/api/admin', { method: 'POST', body: JSON.stringify({ action: 'ssh_device', device: d.id, shell: !d.shell }) });
       if (!q.ok) alert(q.j.error || 'Det gick inte'); else renderSsh(q.j); });
     row.append(left, t); box.append(row);

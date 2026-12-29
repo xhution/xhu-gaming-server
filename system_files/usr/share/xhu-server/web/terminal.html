@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="sv">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="theme-color" content="#0a0a0a">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<link rel="icon" href="logo.png">
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="vendor/xterm.css">
+<link rel="stylesheet" href="sub.css">
+<title>Terminal – xhu gaming server</title>
+</head>
+<body class="sub term">
+<header><a class="back" href="/">‹</a><img class="logo" src="logo.png" alt=""><div><div class="lbl">XHU SERVER</div><h1>Terminal</h1></div>
+<span class="st" id="st">ansluter …</span></header>
+<div id="msg" class="msg" hidden></div>
+<div id="term"></div>
+<div class="keys" id="keys">
+  <button data-k="esc">Esc</button><button data-k="tab">Tab</button><button data-k="ctrl" id="ctrl">Ctrl</button>
+  <button data-k="up">↑</button><button data-k="down">↓</button><button data-k="left">←</button><button data-k="right">→</button>
+  <button data-k="|">|</button><button data-k="~">~</button><button data-k="/">/</button><button data-k="-">-</button>
+  <button data-k="ctrlc">^C</button><button data-k="xhu">xhu</button><button data-k="paste">Klistra in</button>
+</div>
+<script src="vendor/xterm.js"></script>
+<script src="vendor/addon-fit.js"></script>
+<script src="terminal.js"></script>
+</body>
+</html>
