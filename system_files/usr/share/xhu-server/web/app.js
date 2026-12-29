@@ -60,6 +60,7 @@ async function refresh() {
     const b = el('div', 'bar'); const i = el('i'); b.append(i); left.append(b); setBar(i, 100 * d.used / d.total);
     w.append(left, el('span', 'muted', `${human(d.free)} ledigt av ${human(d.total)}`)); dk.append(w);
   }
+  renderRemote(s.remote);
   const dv = $('devs'); dv.replaceChildren();
   for (const d of s.devices) {
     const on = Date.now() / 1000 - d.seen < 40;
@@ -394,3 +395,42 @@ async function poolAct(body) {
   setTimeout(loadPool, 700); setTimeout(loadPool, 3000);
 }
 loadPool(); setInterval(loadPool, 5000);
+
+// ---------- fjärråtkomst (Tailscale) ----------
+let remoteBusy = false;
+function renderRemote(r) {
+  const box = $('remote'); if (!box || remoteBusy) return;
+  box.replaceChildren();
+  if (!r || !r.installed) { box.append(el('p', 'muted', 'Uppdatera servern för att få fjärråtkomst.')); return; }
+  const btns = el('div', 'ctrl'); const b = (t, cls, fn) => { const x = el('button', cls, t); x.addEventListener('click', fn); btns.append(x); };
+  const go = async (action, msg) => { remoteBusy = true; $('remote').querySelector('.ctrl')?.remove(); box.append(el('p', 'muted', msg));
+    const q = await api('/api/admin', { method: 'POST', body: JSON.stringify({ action }) }); remoteBusy = false;
+    if (!q.ok) alert(q.j.error || 'Det gick inte'); setTimeout(refresh, 1500); };
+  if (r.state === 'på') {
+    const here = location.hostname === r.ip || location.hostname === r.dns;
+    box.append(el('p', null, '🌍 På – servern nås även utanför hemmet.'));
+    const url = `http://${r.ip}:8484`;
+    const a = el('a', null, url); a.href = url; const p = el('p'); p.append('Adress via Tailscale: ', a); box.append(p);
+    if (r.dns) box.append(el('p', 'muted', `Namn: http://${r.dns}:8484`));
+    box.append(el('p', 'muted', here ? 'Du är ansluten via Tailscale just nu.' :
+      'Så här i mobilen: installera appen Tailscale, logga in med samma konto och öppna adressen ovan. Para ihop med koden under Parade enheter och lägg sidan på hemskärmen – då fungerar den både hemma och borta. Speldatorn byter själv till den här adressen när den är borta.'));
+    b('Stäng av', '', () => go('remote_off', 'Stänger av …'));
+    b('Logga ut från Tailscale', 'danger', () => { if (confirm('Logga ut servern från Tailscale? Du får logga in igen för att slå på fjärråtkomst.')) go('remote_logout', 'Loggar ut …'); });
+  } else if (r.state === 'logga in' && r.auth_url) {
+    box.append(el('p', null, 'Ett steg kvar: logga in servern på ditt Tailscale-konto.'));
+    const a = el('a', 'btn lime', 'Logga in på Tailscale'); a.href = r.auth_url; a.target = '_blank'; a.rel = 'noopener'; box.append(a);
+    box.append(el('p', 'muted', 'Har du inget konto skapar du ett gratis, till exempel med ditt Apple- eller Google-konto. Sidan uppdateras av sig själv när det är klart.'));
+  } else if (r.state === 'startar' || r.state === 'logga in') {
+    box.append(el('p', 'muted', 'Startar Tailscale … länken för att logga in kommer om några sekunder.'));
+  } else {
+    box.append(el('p', 'muted', 'Av. Slå på för att nå servern från mobilen och speldatorn även utanför hemmet – krypterat via Tailscale, utan att öppna något i routern.'));
+    if (r.error) box.append(el('p', 'err', r.error));
+    b('Slå på fjärråtkomst', 'lime', () => go('remote_on', 'Startar Tailscale …'));
+  }
+  box.append(btns);
+}
+$('newdev')?.addEventListener('click', async () => {
+  const r = await api('/api/admin', { method: 'POST', body: JSON.stringify({ action: 'paircode' }) });
+  if (!r.ok) { $('newcode').textContent = r.j.error || 'Det gick inte'; return; }
+  const c = r.j.code; $('newcode').textContent = `Kod: ${c.slice(0, 3)} ${c.slice(3)} – gäller i ${Math.max(1, Math.round(r.j.left / 60))} min. Skriv den på den nya enheten.`;
+});

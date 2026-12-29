@@ -35,6 +35,7 @@ import secrets
 import shutil
 import socket
 import ssl
+import ipaddress
 import subprocess
 import sys
 import threading
@@ -994,9 +995,70 @@ def battery():
 def ips():
     try:
         r = subprocess.run(["hostname", "-I"], capture_output=True, text=True, timeout=3)
-        return [x for x in r.stdout.split() if ":" not in x]
+        # Tailscale-adressen (100.64.0.0/10) är ingen adress i hemnätverket – den visas under Fjärråtkomst
+        return [x for x in r.stdout.split() if ":" not in x and not ipaddress.ip_address(x) in ipaddress.ip_network("100.64.0.0/10")]
     except Exception:  # noqa: BLE001
         return []
+
+
+# ---------- fjärråtkomst (Tailscale) ----------
+remote_job = {"running": False, "auth_url": "", "error": ""}
+_ts_cache = [0, None]
+
+
+def ts_status(fresh=False):
+    """Läget för Tailscale: av / logga in / på, med adresser."""
+    if not fresh and _ts_cache[1] is not None and time.time() - _ts_cache[0] < 5:
+        return _ts_cache[1]
+    out = {"installed": bool(shutil.which("tailscale")), "state": "av", "ip": "", "dns": "", "auth_url": "", "error": remote_job["error"]}
+    if DRY:
+        out.update(installed=True, state="på", ip="100.101.102.103", dns="xhu-gaming-server.tail1234.ts.net")
+    elif out["installed"]:
+        rc, raw = sh(["tailscale", "status", "--json"], 8)
+        try:
+            j = json.loads(raw)
+        except ValueError:
+            j = {}
+        bs = j.get("BackendState", "")
+        selfn = j.get("Self") or {}
+        out["auth_url"] = j.get("AuthURL") or remote_job["auth_url"]
+        if bs == "Running":
+            ipv4 = [x for x in selfn.get("TailscaleIPs") or [] if ":" not in x]
+            out.update(state="på", ip=ipv4[0] if ipv4 else "", dns=(selfn.get("DNSName") or "").rstrip("."), auth_url="")
+            remote_job.update(auth_url="", error="")
+        elif bs == "NeedsLogin" or out["auth_url"]:
+            out["state"] = "logga in"
+        elif bs in ("Starting",) or remote_job["running"]:
+            out["state"] = "startar"
+    _ts_cache[:] = [time.time(), out]
+    return out
+
+
+def remote_on():
+    """tailscale up i bakgrunden – svarar med inloggningslänken när den kommer."""
+    if remote_job["running"]:
+        return
+    remote_job.update(running=True, auth_url="", error="")
+    def work():
+        try:
+            sh(["systemctl", "enable", "--now", "tailscaled.service"], 30)
+            pr = subprocess.Popen(["tailscale", "up", "--hostname=" + re.sub(r"[^a-z0-9-]", "-", socket.gethostname().lower())[:40],
+                                   "--accept-dns=false", "--timeout=15m"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+            for line in pr.stdout:
+                m = re.search(r"https://login\.tailscale\.com/\S+", line)
+                if m:
+                    remote_job["auth_url"] = m.group(0)
+            rc = pr.wait()
+            if rc != 0 and not ts_status(True)["state"] == "på":
+                remote_job["error"] = "Inloggningen blev inte klar – försök igen."
+            elif rc == 0:
+                add_event("remote", "Fjärråtkomst är på", "Servern nås nu via Tailscale, även utanför hemmet.")
+        except Exception as e:   # noqa: BLE001
+            remote_job["error"] = str(e)[:160]
+        finally:
+            remote_job["running"] = False
+            remote_job["auth_url"] = remote_job["auth_url"] if remote_job["error"] == "" and ts_status(True)["state"] != "på" else ""
+    threading.Thread(target=work, daemon=True).start()
 
 
 def uptime():
@@ -1069,6 +1131,12 @@ def services_list(host):
                         "addr": v["path"] or "inte monterad",
                         "hint": (v["fstype"] + free + (" · skrivskyddad" if v["ro"] else "")) if v["mounted"]
                         else "Montera i xhu Server eller på webbsidan"})
+    r_ = ts_status()
+    if r_["installed"]:
+        out.append({"name": "Fjärråtkomst (Tailscale)", "state": {"på": "på", "logga in": "pågår", "startar": "startar"}.get(r_["state"], "av"),
+                    "addr": f"http://{r_['ip']}:8484" if r_["state"] == "på" else "",
+                    "hint": "Utanför hemmet – öppna Tailscale-appen" if r_["state"] == "på" else
+                            "Logga in från mobilen: Fjärråtkomst" if r_["state"] == "logga in" else "Slå på i mobilen under Fjärråtkomst"})
     for a in apps_list(host):
         if not a["installed"]:
             continue
@@ -1096,6 +1164,7 @@ def status():
                     | {"can_wake": bool(d.get("macs")), "gaming": bool(d.get("game")) and now() - d.get("seen", 0) < 40}
                     for d in load_devices()],
         "gamemode": gamemode_state(),
+        "remote": ts_status(),
     }
 
 
@@ -1287,8 +1356,10 @@ class H(BaseHTTPRequestHandler):
                         x.update(info)
                         x["seen"] = int(now())
                 save_devices(devs)
+            r_ = ts_status()
             return self.send(200, {"ok": True, "id": server_id(), "name": server_name(), "version": VERSION,
-                                   "time": int(now())})
+                                   "time": int(now()), "lan": ips(),
+                                   "remote": {"ip": r_["ip"], "dns": r_["dns"]} if r_["state"] == "på" else {}})
         if path == "/api/unpair":
             d = find_device(self.token())
             if not d:
@@ -1304,6 +1375,23 @@ class H(BaseHTTPRequestHandler):
             if not d:
                 return self.send(401, {"error": "inte parad"})
             act = data.get("action")
+            if act == "paircode":       # en parad enhet kan visa koden, så att nya enheter kan paras även utanför hemmet
+                with lock:
+                    c = current_code()
+                    left = int(code["until"] - now())
+                return self.send(200, {"code": c, "left": left})
+            if act in ("remote_on", "remote_off", "remote_logout"):
+                if DRY:
+                    return self.send(200, {"ok": True})
+                if not shutil.which("tailscale"):
+                    return self.send(400, {"error": "Tailscale finns inte i den här versionen – uppdatera servern först."})
+                if act == "remote_on":
+                    remote_on()
+                else:
+                    sh(["tailscale", "down" if act == "remote_off" else "logout"], 30)
+                    add_event("remote", "Fjärråtkomst är av", "Servern nås bara hemma.")
+                _ts_cache[0] = 0
+                return self.send(200, {"ok": True})
             if act == "rename":
                 n = set_server_name(data.get("name", ""))
                 if not n:

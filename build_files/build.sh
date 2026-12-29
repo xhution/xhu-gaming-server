@@ -18,6 +18,11 @@ if [ -n "$MURL" ]; then dnf5 install -y "$MURL"; fi
 command -v mergerfs
 command -v snapraid || echo "VARNING: snapraid saknas – skyddet går inte att slå på"
 
+# fjärråtkomst över internet: Tailscale (krypterat, ingen port behöver öppnas i routern)
+curl -fsSL https://pkgs.tailscale.com/stable/fedora/tailscale.repo -o /etc/yum.repos.d/tailscale.repo
+dnf5 install -y tailscale
+systemctl enable tailscaled.service
+
 # den grafiska skärmen: cage (helskärm, inget skrivbord) + cog (en liten webbläsare)
 for p in cage firefox mesa-dri-drivers google-noto-sans-fonts; do dnf5 install -y "$p" || echo "VARNING: $p saknas – textskärmen används om skärmen inte kan starta"; done
 

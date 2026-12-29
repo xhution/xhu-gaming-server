@@ -72,3 +72,7 @@ button.lime{background:var(--lime);color:#000;border:0}
 button:disabled{opacity:.55;cursor:default}
 .place{color:var(--muted);font-size:13px;margin:-4px 0 8px}
 .logtxt{max-height:60vh;overflow:auto;background:#050505;border:1px solid var(--line);border-radius:10px;padding:10px;font:11px/1.45 ui-monospace,Menlo,monospace;white-space:pre-wrap;word-break:break-word}
+a.btn{display:inline-block;padding:12px 18px;border-radius:12px;text-decoration:none;font-weight:800;margin:6px 0}
+a.btn.lime{background:var(--lime);color:#000}
+.err{color:#ff6b6b}
+#remote a:not(.btn){color:var(--lime);word-break:break-all}
