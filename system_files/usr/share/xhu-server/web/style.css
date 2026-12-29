@@ -70,3 +70,4 @@ button.lime{background:var(--lime);color:#000;border:0}
 .bar i.work{background:linear-gradient(90deg,var(--lime) 0%,#e6ff8a 50%,var(--lime) 100%);background-size:200% 100%;animation:xhuflow 1.6s linear infinite}
 @keyframes xhuflow{from{background-position:200% 0}to{background-position:0 0}}
 button:disabled{opacity:.55;cursor:default}
+.place{color:var(--muted);font-size:13px;margin:-4px 0 8px}

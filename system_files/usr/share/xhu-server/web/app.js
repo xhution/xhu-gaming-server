@@ -93,15 +93,18 @@ $('pairform').addEventListener('submit', async (e) => {
 });
 
 let openForm = null;
+let places = [];
 async function loadApps() {
   if (!token) return;
   const r = await api('/api/apps'); if (!r.ok) return;
+  places = r.j.places || [];
   const box = $('apps');
   if (openForm && box.querySelector('.form')) return;   // skriv inte över ett formulär du fyller i
   box.replaceChildren();
   for (const a of r.j.apps) {
     const w = el('div', 'app');
     const h = el('h3', null, a.name); h.append(el('span', 'st ' + a.state, a.state)); w.append(h, el('p', null, a.desc));
+    if (a.installed && a.data_app) w.append(el('div', 'place', '💾 ' + (a.place ? a.place_name + (a.place_gb ? ` · ${a.place_gb} GB-diskfil` : '') : 'Inbyggda disken')));
     if (a.job) w.append(el('div', 'job', a.job));
     else if (a.status) w.append(el('div', 'job', a.status));
     if (a.progress) {   // CS2 laddas ner
@@ -114,7 +117,7 @@ async function loadApps() {
       if (a.state === 'på' && a.open && a.open.startsWith('http')) { const l = el('a', 'lime', 'Öppna'); l.href = a.open; l.target = '_blank'; l.rel = 'noopener'; b.append(l); }
       if (a.state === 'på' && a.open && a.open.startsWith('steam:')) b.append(el('span', 'muted', 'Anslut i CS2: connect ' + a.open.replace('steam://connect/', '')));
       for (const c of a.commands || []) btn(c.label, '', () => act(a.id, 'cmd', { cmd: c.id }));
-      if (a.settings.length) btn('Inställningar', '', () => showForm(w, a, 'settings'));
+      if (a.settings.length || a.data_app) btn('Inställningar', '', () => showForm(w, a, 'settings'));
       if (a.state === 'pausad') btn('Slå på', 'lime', () => act(a.id, 'on'));
       else if (!a.job) btn('Stäng av', '', () => act(a.id, 'off'));
       btn('Ta bort', '', async () => {
@@ -141,9 +144,34 @@ function showForm(w, a, action) {
     inputs[s.key] = inp; f.append(inp);
     if (s.help) f.append(el('small', null, s.help));
   }
+  let psel = null, pgb = null;
+  if (a.data_app && places.length) {   // var appen ska ligga
+    f.append(el('label', null, 'Var ska den installeras?'));
+    psel = el('select');
+    for (const p of places) {
+      const o = el('option', null, p.name + (p.ok ? '' : ` – går inte (${p.why})`)); o.value = p.id; o.disabled = !p.ok;
+      if (p.id === (a.place || '')) o.selected = true; psel.append(o);
+    }
+    f.append(psel);
+    const gbl = el('label', null, 'Storlek på appens diskfil (GB)'); pgb = el('input'); pgb.type = 'number'; pgb.min = String(Math.max(20, (a.min_free_gb || 0) + 20));
+    pgb.value = String(a.place_gb || Math.max(20, Math.round(((a.min_free_gb || 0) * 1.5) / 10) * 10 || 20));
+    const hint = el('small');
+    const upd = () => {
+      const ext = psel.value !== '';
+      gbl.hidden = pgb.hidden = !ext || (action === 'settings' && psel.value === (a.place || ''));
+      const moving = action === 'settings' && psel.value !== (a.place || '');
+      hint.textContent = moving ? 'Appen stängs av, all data flyttas och appen startar igen. Det kan ta en stund för stora appar.'
+        : ext ? 'Appen får en egen diskfil (xhu-appar) på USB-disken. Inget annat på disken rörs. Appen startar när disken sitter i.' : '';
+    };
+    psel.addEventListener('change', upd); f.append(gbl, pgb, hint); upd();
+  }
   const b = el('div', 'btns');
   const ok = el('button', 'lime', action === 'install' ? 'Installera' : 'Spara'); const no = el('button', null, 'Avbryt');
-  ok.addEventListener('click', () => { const v = {}; for (const [k, i] of Object.entries(inputs)) v[k] = i.value; openForm = null; act(a.id, action, { settings: v }); });
+  ok.addEventListener('click', () => {
+    const v = {}; for (const [k, i] of Object.entries(inputs)) v[k] = i.value; openForm = null;
+    const extra = { settings: v }; if (psel) extra.place = { id: psel.value, gb: Number(pgb.value) || 0 };
+    act(a.id, action, extra);
+  });
   no.addEventListener('click', () => { openForm = null; loadApps(); });
   b.append(ok, no); f.append(b);
   w.querySelector('.btns') && w.querySelector('.btns').remove(); w.append(f);

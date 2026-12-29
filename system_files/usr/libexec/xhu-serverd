@@ -492,7 +492,12 @@ def render_app(a, st):
     for u in a["units"]:
         tpl = open(os.path.join(APP_CAT, a["id"], u), encoding="utf-8").read()
         txt = tpl.replace("@DATA@", os.path.join(APP_DATA, a["id"])).replace("@ENV@", envf).replace("@GPU@", gpu_line())
+        if st.get("_place"):
+            # på en USB-disk: starta inte vid uppstart – xhu startar appen när disken är monterad
+            txt = re.sub(r"\n\[Install\][^\[]*", "\n", txt)
         write_private(os.path.join(d, u), txt)
+    if st.get("_place") and not DRY and not os.path.ismount(app_data(a["id"])):
+        return      # diskfilen är inte öppen – skapa inga mappar på den inbyggda disken
     for sub in a.get("data", []):
         p = os.path.join(APP_DATA, a["id"], sub)
         os.makedirs(p, exist_ok=True)
@@ -511,6 +516,12 @@ def firewall(a, add):
 
 def app_on(a):
     d = os.path.join(APP_STATE, a["id"])
+    st_ = app_settings(a["id"]) or {}
+    if st_.get("_place"):
+        ok, m = place_mount(a["id"], st_)
+        if not ok:
+            raise RuntimeError(m)
+        render_app(a, st_)
     os.makedirs(QUADLET_DIR, exist_ok=True)
     for u in a["units"]:
         txt = open(os.path.join(d, u), encoding="utf-8").read()
@@ -548,13 +559,16 @@ def app_off(a):
             pass
     sh(["systemctl", "daemon-reload"], 60)
     firewall(a, False)
+    if (app_settings(a["id"]) or {}).get("_place"):
+        place_umount(a["id"])
 
 
-def app_job(aid, action, settings=None, delete_data=False):
+def app_job(aid, action, settings=None, delete_data=False, place=None):
     a = catalog().get(aid)
     try:
         if action in ("install", "settings"):
             st = app_settings(aid) or {}
+            os.makedirs(os.path.join(APP_STATE, aid), mode=0o700, exist_ok=True)
             for s_ in a.get("settings", []):
                 k = s_["key"]
                 if settings and k in settings:
@@ -566,7 +580,23 @@ def app_job(aid, action, settings=None, delete_data=False):
                     st[k] = v
                 st.setdefault(k, s_.get("default", ""))
             st.setdefault("_rcon", secrets.token_urlsafe(12))
+            if action == "install" and place and place.get("id"):
+                img, v = place_img(place["id"], aid)
+                if not img:
+                    raise RuntimeError("Disken är inte monterad.")
+                gb = max(int(place.get("gb") or 0), a.get("min_free_gb", 0) + 20, 20)
+                if not os.path.exists(img):     # finns den kvar sedan tidigare används den igen
+                    app_jobs[aid] = f"Skapar diskfilen på {v['name']} ({gb} GB) …"
+                    place_create(img, gb)
+                st["_place"], st["_place_gb"] = place["id"], gb
+                write_private(os.path.join(APP_STATE, aid, "settings.json"), json.dumps(st, ensure_ascii=False))
+                ok, m = place_mount(aid, st)
+                if not ok:
+                    raise RuntimeError(m)
             write_private(os.path.join(APP_STATE, aid, "settings.json"), json.dumps(st, ensure_ascii=False))
+            if action == "settings" and place is not None and place.get("id", "") != st.get("_place", ""):
+                place_move(a, st, place.get("id", ""), place.get("gb"))
+                st = app_settings(aid) or st
             render_app(a, st)
             if action == "install" or app_is_on(a):
                 if app_is_on(a):
@@ -581,7 +611,13 @@ def app_job(aid, action, settings=None, delete_data=False):
             app_off(a)
             add_event("app", f"{a['name']} är avstängd", "")
         elif action == "remove":
+            pst = app_settings(aid) or {}
             app_off(a)
+            if pst.get("_place"):
+                place_umount(aid)
+                img, _ = place_img(pst["_place"], aid)
+                if delete_data and img and os.path.exists(img):
+                    os.remove(img)
             d = os.path.join(APP_STATE, aid)
             if os.path.isdir(d):
                 shutil.rmtree(d)
@@ -747,8 +783,14 @@ def apps_list(host):
         if prog and aid not in app_prog:
             inner = prog_text(prog)
             state = "pågår"
+        if aid in place_prog:
+            prog = place_prog[aid]
+        pvid = (st or {}).get("_place", "")
+        if on and pvid and aid not in app_jobs and not DRY and not os.path.ismount(app_data(aid)):
+            state, inner = "väntar", f"Väntar på disken {place_name(pvid)} – sätt i den, så startar appen."
         res.append({"id": aid, "name": a["name"], "desc": a["desc"], "state": state, "job": app_jobs.get(aid),
-                    "status": inner, "progress": prog, "commands": [{"id": c["id"], "label": c["label"]} for c in a.get("commands", [])] if on else [],
+                    "status": inner, "progress": prog, "place": pvid, "place_name": place_name(pvid), "data_app": bool(a.get("data")),
+                    "place_gb": (st or {}).get("_place_gb", 0), "commands": [{"id": c["id"], "label": c["label"]} for c in a.get("commands", [])] if on else [],
                     "open": a.get("open", "").replace("{host}", host), "note": a.get("note", ""),
                     "min_free_gb": a.get("min_free_gb", 0), "settings": settings_out, "installed": installed,
                     "client": app_client_info(a, st, host) if on else None})
@@ -1114,7 +1156,7 @@ class H(BaseHTTPRequestHandler):
             host = (self.headers.get("Host") or "xhu-server.local").split(":")[0]
             if host in ("127.0.0.1", "localhost"):
                 host = (ips() or ["127.0.0.1"])[0]
-            return self.send(200, {"apps": apps_list(host)})
+            return self.send(200, {"apps": apps_list(host), "places": place_options()})
         if path == "/api/usb":
             if not find_device(self.token()):
                 return self.send(401, {"error": "inte parad"})
@@ -1263,17 +1305,30 @@ class H(BaseHTTPRequestHandler):
                     if s_.get("required") and not str((data.get("settings") or {}).get(s_["key"], "")).strip():
                         return self.send(400, {"error": f"Fyll i: {s_['label']}"})
                 free = 0
+                pl = data.get("place") or {}
                 try:
                     free = shutil.disk_usage(APP_DATA if os.path.isdir(APP_DATA) else "/var").free
                 except OSError:
                     pass
+                if pl.get("id"):
+                    opt = next((o for o in place_options() if o["id"] == pl["id"]), None)
+                    if not opt or not opt["ok"]:
+                        return self.send(400, {"error": "Den disken går inte att använda: " + (opt["why"] if opt else "hittas inte")})
+                    free = opt["free"]
                 if free < a.get("min_free_gb", 0) * 2**30:
                     return self.send(400, {"error": f"{a['name']} behöver minst {a['min_free_gb']} GB ledigt, "
                                                     f"det finns {free // 2**30} GB."})
             app_jobs[aid] = {"install": "Installerar …", "on": "Slår på …", "off": "Stänger av …",
                              "remove": "Tar bort …", "settings": "Sparar …"}[act]
-            threading.Thread(target=app_job, args=(aid, act, data.get("settings") or {}, bool(data.get("delete_data"))),
-                             daemon=True).start()
+            pl = data.get("place")
+            if act == "settings" and isinstance(pl, dict) and pl.get("id", "") != ((app_settings(aid) or {}).get("_place", "")):
+                if pl.get("id"):
+                    opt = next((o for o in place_options() if o["id"] == pl["id"]), None)
+                    if not opt or not opt["ok"]:
+                        return self.send(400, {"error": "Den disken går inte att använda: " + (opt["why"] if opt else "hittas inte")})
+                app_jobs[aid] = "Förbereder flytten …"
+            threading.Thread(target=app_job, args=(aid, act, data.get("settings") or {}, bool(data.get("delete_data")),
+                                                   pl if isinstance(pl, dict) else None), daemon=True).start()
             return self.send(200, {"ok": True})
         if path == "/api/pool":
             if not find_device(self.token()):
@@ -1585,11 +1640,16 @@ def usb_job(vid, action, opts):  # noqa: C901
             usb_state["msg"][vid] = m
             if ok:
                 add_event("usb", f"{v['name']} är monterad", m)
+                place_autostart({vid})
         elif action == "unmount":
+            stopped = place_release({v["id"]})
             pool_mount(exclude={v["id"]})
             ok, m = usb_unmount(v)
-            usb_state["msg"][vid] = m
+            usb_state["msg"][vid] = m + (" · Stängde " + ", ".join(stopped) if stopped and ok else "")
         elif action == "eject":
+            stopped = place_release({x["id"] for x in d["vols"]})
+            if stopped:
+                add_event("app", "Appar stängda", ", ".join(stopped) + " ligger på disken som matas ut.")
             pool_mount(exclude={x["id"] for x in d["vols"]})
             msgs = []
             for x in d["vols"]:
@@ -1621,6 +1681,8 @@ def usb_watch():
                             ok, m = usb_mount(v)
                             usb_jobs.pop(vid, None)
                             usb_state["msg"][vid] = m
+                            if ok:
+                                place_autostart({vid})
                             add_event("usb", f"USB-disk: {v['name']}", f"{size} · {m}" if ok else m)
                         else:
                             add_event("usb", f"USB-disk ansluten: {v['name']}",
@@ -1641,6 +1703,7 @@ def usb_watch():
                     if v["auto"] and v["supported"] and not v["mounted"]:
                         ok, m = usb_mount(v)
                         usb_state["msg"][vid] = m
+                place_autostart()       # appar som ligger på USB-diskar
                 # tomma kvarlämnade mappar i USB/ från förra gången
                 if os.path.isdir(USB_ROOT) and not DRY:
                     for n in os.listdir(USB_ROOT):
@@ -1655,6 +1718,264 @@ def usb_watch():
             print("usb:", e, flush=True)
         time.sleep(3)
 
+
+
+# ---------- var apparna installeras ----------
+# En app på en USB-disk får en egen Linux-diskfil (xhu-appar/<app>.img) på den disken. Den monteras på samma
+# ställe som förut (Appar/<app>), så appen märker ingen skillnad – och det fungerar även på NTFS/exFAT
+# (rätt ägare, körbara filer och symlänkar inne i filen). Inget annat på disken rörs.
+PLACE_DIR = "xhu-appar"
+PLACE_FS_OK = {"ntfs", "exfat", "ext2", "ext3", "ext4", "xfs", "btrfs"}
+place_prog = {}      # app-id -> förlopp när en app flyttas
+
+
+def app_data(aid):
+    return os.path.join(APP_DATA, aid)
+
+
+def place_options(a=None):
+    """Diskar man kan välja för en app: den inbyggda och monterade, skrivbara USB-diskar."""
+    try:
+        free = shutil.disk_usage(APP_DATA if os.path.isdir(APP_DATA) else "/var").free
+    except OSError:
+        free = 0
+    out = [{"id": "", "name": f"Inbyggda disken · {human_size(free)} ledigt", "free": free, "ok": True, "why": ""}]
+    for d in usb_scan():
+        for v in d["vols"]:
+            why = ""
+            if not v["mounted"]:
+                why = "inte monterad"
+            elif v["ro"] or mount_ro(v["mountpoint"]):
+                why = "skrivskyddad"
+            elif v["fstype"] not in PLACE_FS_OK:
+                why = f"{v['fstype']} klarar inte stora filer"
+            out.append({"id": v["id"], "name": f"{v['name']} · {v['fstype']} · " +
+                        (f"{human_size(v['free'])} ledigt" if v["free"] is not None else "ej monterad"),
+                        "free": v["free"] or 0, "ok": not why, "why": why})
+    return out
+
+
+def mount_ro(mp):
+    try:
+        for line in open("/proc/self/mounts"):
+            f = line.split()
+            if f[1].replace("\\040", " ") == mp:
+                return "ro" in f[3].split(",")
+    except OSError:
+        pass
+    return False
+
+
+def place_img(vid, aid):
+    """(sökväg till diskfilen, volymen) – sökvägen är None om disken inte är monterad."""
+    _, v = usb_find(vid)
+    if not v or not v["mounted"]:
+        return None, v
+    return os.path.join(v["mountpoint"], PLACE_DIR, aid + ".img"), v
+
+
+def place_mount(aid, st):
+    """Montera appens diskfil på Appar/<app>. Returnerar (ok, meddelande)."""
+    vid = (st or {}).get("_place")
+    if not vid:
+        return True, ""
+    target = app_data(aid)
+    if os.path.ismount(target):
+        return True, ""
+    img, v = place_img(vid, aid)
+    if not img:
+        return False, f"Disken {(v or {}).get('name') or 'för appen'} är inte inkopplad – sätt i den, så startar appen av sig själv."
+    if not os.path.exists(img):
+        return False, f"Hittar inte {PLACE_DIR}/{aid}.img på {v['name']}."
+    if DRY:
+        return True, ""
+    os.makedirs(target, exist_ok=True)
+    if os.listdir(target):
+        return False, f"Mappen Appar/{aid} på den inbyggda disken är inte tom – flytta appen igen eller töm mappen."
+    rc, err = run(["mount", "-o", "loop,noatime", img, target], 60)
+    if rc != 0:
+        run(["fsck.ext4", "-p", img], 600)     # efter strömavbrott: laga och försök igen
+        rc, err = run(["mount", "-o", "loop,noatime", img, target], 60)
+    return (rc == 0), ("" if rc == 0 else "Kunde inte öppna appens diskfil: " + (err.splitlines() or [""])[-1][:120])
+
+
+def place_umount(aid):
+    t = app_data(aid)
+    if DRY or not os.path.ismount(t):
+        return True
+    run(["sync"], 120)
+    rc, _ = run(["umount", t], 60)
+    if rc != 0:
+        rc, _ = run(["umount", "-l", t], 30)
+    return rc == 0
+
+
+def place_create(img, gb):
+    os.makedirs(os.path.dirname(img), exist_ok=True)
+    size = int(gb) * 2**30
+    rc, err = run(["fallocate", "-l", str(size), img], 600)
+    if rc != 0:      # filsystemet kan inte förallokera – gör en gles fil
+        rc, err = run(["truncate", "-s", str(size), img], 60)
+        if rc != 0:
+            raise RuntimeError("Kunde inte skapa diskfilen: " + (err.splitlines() or [""])[-1][:120])
+    rc, err = run(["mkfs.ext4", "-q", "-F", "-L", "xhu-app", "-m", "0", img], 600)
+    if rc != 0:
+        try:
+            os.remove(img)
+        except OSError:
+            pass
+        raise RuntimeError("Kunde inte formatera diskfilen: " + (err.splitlines() or [""])[-1][:120])
+
+
+def rsync_copy(src, dst, aid, label):
+    """Kopiera allt med rsync och visa förloppet."""
+    place_prog[aid] = {"phase": label, "pct": 0, "detail": "", "eta": None}
+    pr = subprocess.Popen(["rsync", "-aHAX", "--info=progress2", "--no-inc-recursive", "--exclude=/lost+found", src.rstrip("/") + "/", dst.rstrip("/") + "/"],
+                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    buf, last = b"", ""
+    while True:
+        ch = pr.stdout.read1(4096)
+        if not ch:
+            break
+        buf = (buf + ch)[-4000:]
+        parts = re.split(rb"[\r\n]", buf)
+        for ln in reversed(parts):
+            m = re.search(rb"([\d,.]+)\s+(\d+)%\s+([\d.,]+\S+/s)\s+(\d+):(\d+):(\d+)", ln)
+            if m:
+                done = int(m.group(1).replace(b",", b"").replace(b".", b""))
+                eta = int(m.group(4)) * 3600 + int(m.group(5)) * 60 + int(m.group(6))
+                place_prog[aid] = {"phase": label, "pct": int(m.group(2)), "detail": f"{human_size(done)} kopierat · {m.group(3).decode()}", "eta": eta}
+                app_jobs[aid] = prog_text(place_prog[aid])
+                break
+        last = parts[-2].decode("utf-8", "replace") if len(parts) > 1 else last
+    rc = pr.wait()
+    place_prog.pop(aid, None)
+    if rc != 0:
+        raise RuntimeError(f"Kopieringen misslyckades (rsync {rc}): {last[:120]}")
+
+
+def du_bytes(path):
+    rc, out = run(["du", "-sb", path], 600)
+    try:
+        return int(out.split()[0])
+    except (ValueError, IndexError):
+        return 0
+
+
+def place_move(a, st, new_vid, gb):
+    """Flytta en installerad app (och all dess data) till en annan disk."""
+    aid = a["id"]
+    old_vid = st.get("_place", "")
+    if new_vid == old_vid:
+        return
+    was_on = app_is_on(a)
+    app_jobs[aid] = "Stänger av appen …"
+    if was_on:
+        app_off(a)
+    src = app_data(aid)
+    if old_vid:
+        ok, m = place_mount(aid, st)
+        if not ok:
+            raise RuntimeError(m)
+    used = du_bytes(src) if os.path.isdir(src) else 0
+    tmp = os.path.join(RUN, "flytt-" + aid)
+    if new_vid:
+        img, v = place_img(new_vid, aid)
+        if not img:
+            raise RuntimeError("Disken är inte monterad.")
+        gb = max(int(gb or 0), int(used * 1.3 / 2**30) + 10, a.get("min_free_gb", 0) + 20)
+        if (v["free"] or 0) < gb * 2**30 + 2**30:
+            raise RuntimeError(f"{v['name']} har bara {human_size(v['free'])} ledigt – appen behöver {gb} GB.")
+        if os.path.exists(img):
+            raise RuntimeError(f"Det finns redan {PLACE_DIR}/{aid}.img på {v['name']}. Ta bort den först om du vill börja om.")
+        app_jobs[aid] = f"Skapar diskfilen på {v['name']} ({gb} GB) …"
+        place_create(img, gb)
+        os.makedirs(tmp, exist_ok=True)
+        rc, err = run(["mount", "-o", "loop,noatime", img, tmp], 60)
+        if rc != 0:
+            raise RuntimeError("Kunde inte öppna diskfilen: " + err[:120])
+        try:
+            if used:
+                rsync_copy(src, tmp, aid, f"Flyttar till {v['name']}")
+        except Exception:
+            run(["umount", tmp], 60)
+            os.remove(img)
+            raise
+        run(["umount", tmp], 120)
+        os.rmdir(tmp)
+        # gamla platsen: töm den inbyggda mappen eller stäng den gamla diskfilen
+        if old_vid:
+            place_umount(aid)
+            old_img, _ = place_img(old_vid, aid)
+            if old_img and os.path.exists(old_img):
+                os.remove(old_img)
+        elif os.path.isdir(src) and os.path.realpath(os.path.dirname(src)) == os.path.realpath(APP_DATA):
+            app_jobs[aid] = "Rensar den inbyggda disken …"
+            shutil.rmtree(src)
+            os.makedirs(src, exist_ok=True)
+        st["_place"], st["_place_gb"] = new_vid, gb
+    else:      # tillbaka till den inbyggda disken
+        try:
+            free = shutil.disk_usage(APP_DATA).free
+        except OSError:
+            free = 0
+        if free < used + 2 * 2**30:
+            raise RuntimeError(f"Den inbyggda disken har bara {human_size(free)} ledigt – appen tar {human_size(used)}.")
+        new = src + ".ny"
+        os.makedirs(new, exist_ok=True)
+        rsync_copy(src, new, aid, "Flyttar till den inbyggda disken")
+        place_umount(aid)
+        old_img, _ = place_img(old_vid, aid)
+        os.rmdir(src)
+        os.rename(new, src)
+        if old_img and os.path.exists(old_img):
+            os.remove(old_img)
+        st["_place"], st["_place_gb"] = "", 0
+    write_private(os.path.join(APP_STATE, aid, "settings.json"), json.dumps(st, ensure_ascii=False))
+    render_app(a, st)
+    if was_on:
+        app_on(a)
+    add_event("app", f"{a['name']} är flyttad", "Den ligger nu på " + (place_name(new_vid)) + ".")
+
+
+def place_name(vid):
+    if not vid:
+        return "den inbyggda disken"
+    _, v = usb_find(vid)
+    return v["name"] if v else "USB-disken"
+
+
+def place_autostart(vids=None):
+    """Starta appar som ligger på en disk som just blev monterad (eller vid start)."""
+    for aid, a in catalog().items():
+        st = app_settings(aid)
+        if not st or not st.get("_place") or (vids is not None and st["_place"] not in vids):
+            continue
+        if not app_is_on(a) or aid in app_jobs:
+            continue
+        if all(unit_active(u) == "active" for u in a["units"]):
+            continue
+        ok, m = place_mount(aid, st)
+        if not ok:
+            continue
+        render_app(a, st)
+        for u in a["units"]:
+            sh(["systemctl", "start", u.replace(".container", ".service")], 900)
+        add_event("app", f"{a['name']} har startat", f"Disken {place_name(st['_place'])} är inkopplad.")
+
+
+def place_release(vids):
+    """Stäng appar som ligger på diskar som ska matas ut. Svarar med namnen på dem."""
+    names = []
+    for aid, a in catalog().items():
+        st = app_settings(aid)
+        if not st or st.get("_place") not in vids:
+            continue
+        for u in reversed(a["units"]):
+            sh(["systemctl", "stop", u.replace(".container", ".service")], 120)
+        place_umount(aid)
+        names.append(a["name"])
+    return names
 
 
 # ---------- delat lager (slå ihop diskar) ----------
@@ -1974,11 +2295,12 @@ def release_all():
         try:
             for line in open("/proc/self/mounts"):
                 mp = line.split()[1].replace("\\040", " ")
-                if mp == POOL_DIR or mp.startswith(USB_ROOT + "/"):
+                if mp == POOL_DIR or mp.startswith(USB_ROOT + "/") or mp.startswith(APP_DATA + "/"):
                     out.append(mp)
         except OSError:
             pass
-        return sorted(set(out), key=lambda m: (m != POOL_DIR, -m.count("/")))
+        # först appars diskfiler (de ligger på USB-diskarna), sedan lagret, sist diskarna
+        return sorted(set(out), key=lambda m: (not m.startswith(APP_DATA + "/"), m != POOL_DIR, -m.count("/")))
     for mp in mounts():
         if DRY:
             print("DRY: umount", mp, flush=True); continue
