@@ -434,3 +434,65 @@ $('newdev')?.addEventListener('click', async () => {
   if (!r.ok) { $('newcode').textContent = r.j.error || 'Det gick inte'; return; }
   const c = r.j.code; $('newcode').textContent = `Kod: ${c.slice(0, 3)} ${c.slice(3)} – gäller i ${Math.max(1, Math.round(r.j.left / 60))} min. Skriv den på den nya enheten.`;
 });
+
+// ---------- SSH och SFTP ----------
+let sshBusy = false, sshKeyOpen = false;
+async function loadSsh() {
+  if (!token || sshBusy || sshKeyOpen) return;
+  const r = await api('/api/ssh'); if (!r.ok) return; renderSsh(r.j);
+}
+function renderSsh(j) {
+  const box = $('ssh'); if (!box) return; box.replaceChildren();
+  const host = location.hostname;
+  const sw = (label, on, key, hint) => {
+    const row = el('div', 'item'); const left = el('div'); left.append(el('b', null, label), el('div', 'muted', hint));
+    const t = el('button', on ? 'lime' : '', on ? 'På' : 'Av');
+    t.addEventListener('click', async () => { sshBusy = true; t.disabled = true;
+      const q = await api('/api/admin', { method: 'POST', body: JSON.stringify({ action: 'ssh_set', [key]: !on }) }); sshBusy = false;
+      if (!q.ok) alert(q.j.error || 'Det gick inte'); else renderSsh(q.j); });
+    row.append(left, t); box.append(row);
+  };
+  sw('Filer (SFTP)', j.sftp, 'sftp', `sftp://${j.files_user}@${host}/Filer – parade datorer kommer åt filerna`);
+  sw('Terminal (SSH)', j.shell, 'shell', j.shell ? `ssh ${j.user}@${host} – bara enheter som fått lov nedan` : 'Av – ingen kan logga in i terminalen');
+  box.append(el('div', 'lbl sub', 'ANSLUTNA NU'));
+  if (!j.sessions.length) box.append(el('p', 'muted', 'Ingen är ansluten med SSH just nu.'));
+  for (const x of j.sessions) {
+    const row = el('div', 'item'); const left = el('div');
+    left.append(el('b', null, `${x.device} · ${x.kind}`), el('div', 'muted', x.ip + (x.since ? ' · sedan ' + new Date(x.since * 1000).toLocaleTimeString('sv-SE', { hour: '2-digit', minute: '2-digit' }) : '') + (x.last_cmd ? ' · $ ' + x.last_cmd : '')));
+    const k = el('button', 'danger', 'Koppla från');
+    k.addEventListener('click', async () => { if (!confirm(`Koppla från ${x.device}?`)) return;
+      const q = await api('/api/admin', { method: 'POST', body: JSON.stringify({ action: 'ssh_kick', id: x.id }) }); renderSsh(q.j || j); });
+    row.append(left, k); box.append(row);
+  }
+  box.append(el('div', 'lbl sub', 'FÅR ANVÄNDA TERMINALEN'));
+  for (const d of j.devices) {
+    const row = el('div', 'item'); const left = el('div');
+    left.append(el('b', null, d.name), el('div', 'muted', d.has_key ? 'har en SSH-nyckel' : 'ingen SSH-nyckel än'));
+    const t = el('button', d.shell ? 'lime' : '', d.shell ? 'Ja' : 'Nej'); t.disabled = !d.has_key;
+    t.addEventListener('click', async () => { const q = await api('/api/admin', { method: 'POST', body: JSON.stringify({ action: 'ssh_device', device: d.id, shell: !d.shell }) });
+      if (!q.ok) alert(q.j.error || 'Det gick inte'); else renderSsh(q.j); });
+    row.append(left, t); box.append(row);
+  }
+  const add = el('button', null, 'Lägg till SSH-nyckel för den här enheten');
+  add.addEventListener('click', () => {
+    sshKeyOpen = true; add.remove();
+    const f = el('div', 'form'); const ta = el('textarea'); ta.rows = 3; ta.placeholder = 'ssh-ed25519 AAAA… (den publika nyckeln från t.ex. Termius)';
+    const ok = el('button', 'lime', 'Spara nyckeln'); const no = el('button', null, 'Avbryt'); const b = el('div', 'btns'); b.append(ok, no);
+    f.append(el('label', null, 'Publik SSH-nyckel'), ta, el('small', null, 'Bara den publika nyckeln (börjar med ssh-ed25519, ecdsa-sha2 eller ssh-rsa). Den privata delen stannar i appen på telefonen.'), b);
+    no.addEventListener('click', () => { sshKeyOpen = false; loadSsh(); });
+    ok.addEventListener('click', async () => { const q = await api('/api/admin', { method: 'POST', body: JSON.stringify({ action: 'ssh_key', key: ta.value }) });
+      if (!q.ok) { alert(q.j.error || 'Det gick inte'); return; } sshKeyOpen = false; renderSsh(q.j); });
+    box.append(f); ta.focus();
+  });
+  box.append(add);
+  if ((j.recent || []).length) {
+    box.append(el('div', 'lbl sub', 'SENASTE I TERMINALEN'));
+    for (const e of j.recent) {
+      const row = el('div', 'item'); const left = el('div');
+      left.append(el('b', null, e.title), el('div', e.kind === 'ssh-cmd' ? 'mono' : 'muted', e.body || ''));
+      row.append(left, el('span', 'muted', new Date(e.time * 1000).toLocaleTimeString('sv-SE', { hour: '2-digit', minute: '2-digit' }))); box.append(row);
+    }
+  }
+  box.append(el('p', 'muted', 'I terminalen: skriv xhu för status, xhu appar, xhu usb och mer. Allt som skrivs där syns på serverns skärm och här.'));
+}
+setInterval(loadSsh, 8000); setTimeout(loadSsh, 1200);

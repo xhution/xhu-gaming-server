@@ -26,7 +26,7 @@ systemctl enable tailscaled.service
 # den grafiska skärmen: cage (helskärm, inget skrivbord) + cog (en liten webbläsare)
 for p in cage firefox mesa-dri-drivers google-noto-sans-fonts; do dnf5 install -y "$p" || echo "VARNING: $p saknas – textskärmen används om skärmen inte kan starta"; done
 
-chmod 0755 /usr/libexec/xhu-serverd /usr/libexec/xhu-console /usr/libexec/xhu-firstboot
+chmod 0755 /usr/libexec/xhu-serverd /usr/libexec/xhu-console /usr/libexec/xhu-firstboot /usr/bin/xhu
 
 # brandväggen: bara det som behövs i hemnätverket
 firewall-offline-cmd --add-service=xhu-server --add-service=mdns --add-service=ssh

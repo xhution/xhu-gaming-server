@@ -1,0 +1,238 @@
+#!/usr/bin/python3
+"""xhu – styr xhu gaming server från terminalen (SSH eller skärmen).
+Pratar med xhu-serverd lokalt med en nyckel som bara root och gruppen wheel kan läsa."""
+import json, os, sys, time, urllib.request, urllib.error
+
+TOKEN_FILE = os.environ.get("XHU_TOKEN_FILE", "/run/xhu-server/local.token")
+BASE = os.environ.get("XHU_BASE", "http://127.0.0.1:8484")
+L, G, R, B, N = "\033[38;2;190;255;0m", "\033[38;2;140;140;140m", "\033[38;2;255;107;107m", "\033[1m", "\033[0m"
+if not sys.stdout.isatty():
+    L = G = R = B = N = ""
+
+
+def token():
+    try:
+        return open(TOKEN_FILE).read().strip()
+    except PermissionError:
+        sys.exit(f"{R}Du behöver vara administratör (gruppen wheel) – logga in som xhu eller kör med sudo.{N}")
+    except OSError:
+        sys.exit(f"{R}xhu-serverd svarar inte – kör: sudo systemctl restart xhu-serverd{N}")
+
+
+def api(path, data=None, timeout=15):
+    req = urllib.request.Request(BASE + path, data=json.dumps(data).encode() if data is not None else None,
+                                 headers={"Authorization": "Bearer " + token(), "Content-Type": "application/json"},
+                                 method="POST" if data is not None else "GET")
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        with opener.open(req, timeout=timeout) as r:
+            return json.loads(r.read() or b"{}")
+    except urllib.error.HTTPError as e:
+        try:
+            j = json.loads(e.read() or b"{}")
+        except ValueError:
+            j = {}
+        sys.exit(f"{R}{j.get('error') or e.reason}{N}")
+    except (urllib.error.URLError, OSError) as e:
+        sys.exit(f"{R}xhu-serverd svarar inte ({e}). Kör: sudo systemctl restart xhu-serverd{N}")
+
+
+def human(n):
+    n = float(n or 0)
+    for u in ("B", "kB", "MB", "GB", "TB"):
+        if n < 1000 or u == "TB":
+            return (f"{n:.0f} {u}" if n >= 100 or u == "B" else f"{n:.1f} {u}").replace(".", ",")
+        n /= 1000
+
+
+def since(sec):
+    sec = int(sec or 0)
+    d, h, m = sec // 86400, sec % 86400 // 3600, sec % 3600 // 60
+    return f"{d} d {h} h" if d else f"{h} h {m} min" if h else f"{m} min"
+
+
+def status(short=False):
+    s = api("/api/status")
+    mem = s.get("mem") or {}
+    print(f"{L}{B}xhu gaming server{N}  {s['name']}  {G}v{s['version']} · igång {since(s['uptime'])}{N}")
+    temp = s.get("temp") if s.get("temp") is not None else "–"
+    print(f"  CPU {s.get('cpu', '–')} %   minne {human(mem.get('used'))} av {human(mem.get('total'))}   temp {temp} °C"
+          + (f"   GPU {s['gpu']['name']}" if s.get("gpu") else ""))
+    for d in s.get("disks", []):
+        print(f"  disk {d['mount']:<14} {human(d['free'])} ledigt av {human(d['total'])}")
+    print("  adress  " + "  ".join(f"http://{ip}:8484" for ip in s.get("ips", [])))
+    r = s.get("remote") or {}
+    if r.get("state") == "på":
+        print(f"  borta   http://{r['ip']}:8484  {G}(Tailscale){N}")
+    gm = s.get("gamemode") or {}
+    if gm.get("on"):
+        print(f"  {L}Spelläge{N}: " + ", ".join(f"{w.get('name')} spelar {w.get('game')}" for w in gm.get("who", [])))
+    if short:
+        return
+    print(f"\n  {B}Parade enheter{N}")
+    for d in s.get("devices", []):
+        on = time.time() - d.get("seen", 0) < 40
+        print(f"   {L + '●' + N if on else G + '○' + N} {d['name']:<22} {G}{d.get('game') or ''}{N}")
+
+
+def apps():
+    j = api("/api/apps")
+    col = {"på": L, "fel": R, "pågår": "\033[33m", "väntar": "\033[33m"}
+    for a in j["apps"]:
+        if not a["installed"]:
+            continue
+        print(f"  {col.get(a['state'], G)}● {a['state']:<7}{N} {a['id']:<8} {a['name']}")
+        extra = a.get("job") or a.get("status")
+        if extra:
+            print(f"            {G}{extra}{N}")
+        if a.get("panel"):
+            print(f"            {G}panel: {a['panel']}{N}")
+    rest = [a["id"] for a in j["apps"] if not a["installed"]]
+    if rest:
+        print(f"  {G}kan installeras från mobilen: {', '.join(rest)}{N}")
+
+
+def app(args):
+    if not args:
+        sys.exit("xhu app <namn> på|av|logg|<kommando>")
+    j = api("/api/apps")
+    a = next((x for x in j["apps"] if x["id"] == args[0] or x["name"].lower().startswith(args[0].lower())), None)
+    if not a:
+        sys.exit(f"{R}Hittar ingen app som heter {args[0]}{N}")
+    act = args[1] if len(args) > 1 else "status"
+    if act in ("på", "on", "start"):
+        api("/api/apps", {"id": a["id"], "action": "on"})
+        print(f"{L}Startar {a['name']} …{N}")
+    elif act in ("av", "off", "stop"):
+        api("/api/apps", {"id": a["id"], "action": "off"})
+        print(f"Stänger av {a['name']} …")
+    elif act in ("logg", "log", "logs"):
+        print(api("/api/apps", {"id": a["id"], "action": "logs"}, timeout=40).get("log", ""))
+    elif act == "status":
+        print(f"{a['name']}: {a['state']}  {a.get('job') or a.get('status') or ''}")
+        for c in a.get("commands", []):
+            print(f"  xhu app {a['id']} {c['id']:<12} {G}{c['label']}{N}")
+    else:
+        c = next((c for c in a.get("commands", []) if c["id"] == act), None)
+        if not c:
+            sys.exit(f"{R}Okänt kommando. Finns: på, av, logg" + "".join(", " + c["id"] for c in a.get("commands", [])) + N)
+        api("/api/apps", {"id": a["id"], "action": "cmd", "cmd": c["id"]})
+        print(f"{L}{c['label']} …{N}")
+
+
+def usb(args):
+    j = api("/api/usb")
+    vols = [(d, v) for d in j.get("disks", []) for v in d["vols"]]
+    if args and args[0] in ("montera", "mount", "avmontera", "unmount", "mata-ut", "eject"):
+        if len(args) < 2:
+            sys.exit("xhu usb montera|avmontera|mata-ut <namn>")
+        name = " ".join(args[1:]).lower()
+        hit = [(d, v) for d, v in vols if v["name"].lower() == name]
+        if not hit:
+            sys.exit(f"{R}Hittar ingen disk som heter {' '.join(args[1:])}{N}")
+        act = {"montera": "mount", "avmontera": "unmount", "mata-ut": "eject"}.get(args[0], args[0])
+        api("/api/usb", {"id": hit[0][1]["id"], "action": act})
+        print(f"{L}OK{N} – {act} {hit[0][1]['name']}")
+        return
+    if not vols:
+        print(f"  {G}Inga USB-diskar inkopplade.{N}")
+    for d, v in vols:
+        state = f"{L}monterad{N}" if v["mounted"] else f"{G}inte monterad{N}"
+        free = f"{human(v['free'])} ledigt" if v.get("free") is not None else ""
+        print(f"  {v['name']:<20} {v['fstype']:<6} {state}  {free}  {G}{v.get('mountpoint') or ''}{N}")
+    p = j.get("pool") or {}
+    if p.get("mounted"):
+        print(f"\n  {B}Delat lager{N}  {G}{p.get('path')} · {human(p.get('free'))} ledigt av {human(p.get('size'))}{N}")
+
+
+def ssh():
+    j = api("/api/ssh")
+    print(f"  Filer (SFTP): {L + 'på' + N if j['sftp'] else G + 'av' + N}    "
+          f"Terminal (SSH): {L + 'på' + N if j['shell'] else G + 'av' + N}")
+    for x in j["sessions"]:
+        print(f"  {L}●{N} {x['device']:<20} {x['kind']:<9} {G}{x['ip']}{N}  {x.get('last_cmd') or ''}")
+    if not j["sessions"]:
+        print(f"  {G}Ingen är ansluten med SSH just nu.{N}")
+
+
+def update():
+    u = api("/api/update?refresh=1", timeout=120)
+    print(f"Version {u.get('version', '?')}: {u.get('text', '')}")
+    if not u.get("available"):
+        return
+    if input("Uppdatera nu? Servern startar om när den är klar. [j/N] ").strip().lower() not in ("j", "ja", "y"):
+        return
+    api("/api/admin", {"action": "update"})
+    last = None
+    while True:
+        time.sleep(2)
+        try:
+            p = api("/api/update", timeout=5).get("progress") or {}
+        except SystemExit:
+            print("\nServern startar om …")
+            return
+        if p.get("pct") != last:
+            last = p.get("pct")
+            print(f"\r  {p.get('phase', '')} {p.get('pct', 0)} %  {p.get('detail', '')}        ", end="", flush=True)
+        if p.get("error"):
+            sys.exit(f"\n{R}{p['error']}{N}")
+
+
+def welcome():
+    try:
+        status(short=True)
+    except SystemExit:
+        return
+    print(f"\n  {B}Kommandon{N}  {L}xhu status{N} · {L}xhu appar{N} · {L}xhu app cs2m logg{N} · {L}xhu usb{N} · "
+          f"{L}xhu ssh{N} · {L}xhu uppdatera{N} · {L}xhu hjälp{N}")
+    print(f"  {G}Allt du skriver här syns på serverns skärm och i mobilen.{N}\n")
+
+
+HELP = f"""{L}{B}xhu{N} – styr xhu gaming server
+
+  xhu status                 hur servern mår, adresser och parade enheter
+  xhu appar                  apparna och vad de gör just nu
+  xhu app <namn>             status och kommandon för en app (t.ex. xhu app cs2m)
+  xhu app <namn> på|av       starta eller stänga av en app
+  xhu app <namn> logg        appens logg
+  xhu app <namn> <kommando>  t.ex. xhu app cs2m restart
+  xhu usb                    USB-diskar och Delat lager
+  xhu usb montera <namn>     montera en disk (avmontera / mata-ut)
+  xhu ssh                    vem är ansluten med SSH just nu
+  xhu kod                    parningskod för en ny enhet
+  xhu uppdatera              sök och installera uppdatering (med förlopp)
+  xhu omstart | stäng-av     starta om eller stäng av servern
+"""
+
+
+def main(a):
+    cmd = a[0] if a else "status"
+    if cmd in ("status", "st"):
+        status()
+    elif cmd in ("appar", "apps"):
+        apps()
+    elif cmd == "app":
+        app(a[1:])
+    elif cmd == "usb":
+        usb(a[1:])
+    elif cmd == "ssh":
+        ssh()
+    elif cmd in ("kod", "code"):
+        j = api("/api/admin", {"action": "paircode"})
+        print(f"Parningskod: {L}{B}{j['code'][:3]} {j['code'][3:]}{N}  {G}(gäller {max(1, j['left'] // 60)} min){N}")
+    elif cmd in ("uppdatera", "update"):
+        update()
+    elif cmd in ("omstart", "reboot", "stäng-av", "poweroff"):
+        act = "reboot" if cmd in ("omstart", "reboot") else "poweroff"
+        q = "Starta om servern?" if act == "reboot" else "Stänga av servern?"
+        if input(q + " [j/N] ").strip().lower() in ("j", "ja", "y"):
+            api("/api/admin", {"action": act})
+            print("OK")
+    elif cmd in ("välkommen", "welcome"):
+        welcome()
+    else:
+        print(HELP)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

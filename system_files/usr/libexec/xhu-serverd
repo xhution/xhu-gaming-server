@@ -35,6 +35,8 @@ import secrets
 import shutil
 import socket
 import ssl
+import base64
+import signal
 import ipaddress
 import subprocess
 import sys
@@ -47,6 +49,8 @@ PORT = int(os.environ.get("XHU_SERVER_PORT", "8484"))
 TLS_PORT = int(os.environ.get("XHU_SERVER_TLS_PORT", "8443"))
 SSH_PORT = int(os.environ.get("XHU_SERVER_SSH_PORT", "22"))
 SFTP_KEYS = os.environ.get("XHU_SERVER_SFTP_KEYS", "/var/lib/xhu-sftp/authorized_keys")
+SHELL_KEYS = os.environ.get("XHU_SERVER_SHELL_KEYS", "/var/lib/xhu-ssh/authorized_keys")   # terminalen (användaren xhu)
+SHELL_USER = "xhu"
 STATE = os.environ.get("XHU_SERVER_STATE", "/var/lib/xhu-server")
 RUN = os.environ.get("XHU_SERVER_RUN", "/run/xhu-server")
 WEB = os.environ.get("XHU_SERVER_WEB", "/usr/share/xhu-server/web")
@@ -126,6 +130,8 @@ def token_hash(tok):
 def find_device(tok):
     if not tok:
         return None
+    if LOCAL_TOKEN and hmac.compare_digest(tok, LOCAL_TOKEN):
+        return {"id": "local", "name": "Serverns terminal"}
     h = token_hash(tok)
     for d in load_devices():
         if hmac.compare_digest(d.get("hash", ""), h):
@@ -174,22 +180,55 @@ def tls_fingerprint():
         return None
 
 
-def write_sftp_keys():
-    """En rad per parad enhet som skickat en SSH-nyckel. Bara filåtkomst (internal-sftp) – inget skal."""
-    lines = []
-    for d in load_devices():
-        k = d.get("ssh_key")
-        if k:
-            lines.append(f'restrict {k} xhu-{d["id"]}')
+def ssh_conf():
+    """Vad som är påslaget: filer (SFTP) och terminalen (SSH). Terminalen är av tills någon slår på den."""
     try:
-        os.makedirs(os.path.dirname(SFTP_KEYS), exist_ok=True)
-        tmp = SFTP_KEYS + ".tmp"
+        c = json.load(open(os.path.join(STATE, "ssh.json")))
+    except (OSError, ValueError):
+        c = {}
+    return {"sftp": c.get("sftp", True), "shell": c.get("shell", False)}
+
+
+def ssh_conf_save(c):
+    write_private(os.path.join(STATE, "ssh.json"), json.dumps(c))
+
+
+def _write_keys(path, lines):
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        tmp = path + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
             f.write("\n".join(lines) + ("\n" if lines else ""))
         os.chmod(tmp, 0o644)
-        os.replace(tmp, SFTP_KEYS)
+        os.replace(tmp, path)
     except OSError:
         pass
+
+
+def write_sftp_keys():
+    """En rad per parad enhet som skickat en SSH-nyckel.
+    Filer (SFTP): bara internal-sftp i /var/srv/xhu. Terminalen: bara enheter som fått lov, och bara om den är påslagen."""
+    c = ssh_conf()
+    files, shell = [], []
+    for d in load_devices():
+        k = d.get("ssh_key")
+        if not k:
+            continue
+        if c["sftp"]:
+            files.append(f'restrict {k} xhu-{d["id"]}')
+        if c["shell"] and d.get("shell"):
+            shell.append(f'no-agent-forwarding,no-X11-forwarding {k} xhu-{d["id"]}')
+    _write_keys(SFTP_KEYS, files)
+    _write_keys(SHELL_KEYS, shell)
+
+
+def key_fingerprint(key):
+    """SHA256-fingeravtrycket som sshd skriver i loggen ("SHA256:…")."""
+    try:
+        raw = base64.b64decode(key.split()[1])
+    except (IndexError, ValueError):
+        return ""
+    return "SHA256:" + base64.b64encode(hashlib.sha256(raw).digest()).decode().rstrip("=")
 
 
 def ssh_host_key():
@@ -201,7 +240,7 @@ def ssh_host_key():
         return None
 
 
-SSH_KEY_RE = re.compile(r"^(ssh-ed25519|ecdsa-sha2-nistp256) [A-Za-z0-9+/=]{40,600}$")
+SSH_KEY_RE = re.compile(r"^(ssh-ed25519|ecdsa-sha2-nistp256|ssh-rsa) [A-Za-z0-9+/=]{40,800}$")
 
 
 def set_server_name(name):
@@ -1001,6 +1040,159 @@ def ips():
         return []
 
 
+# ---------- SSH: vem är inloggad, och vad händer i terminalen ----------
+ssh_sessions = {}      # (ip, port) -> {"user", "device", "kind", "since", "last_cmd"}
+SSH_ACCEPT_RE = re.compile(r"Accepted (\w+) for (\S+) from (\S+) port (\d+) ssh2(?:: \S+ (SHA256:\S+))?")
+SSH_GONE_RE = re.compile(r"(?:Disconnected from|Connection closed by|Received disconnect from)(?: user \S+| authenticating user \S+)? (\S+) port (\d+)")
+
+
+def device_by_fp(fp):
+    for d in load_devices():
+        if d.get("ssh_key") and key_fingerprint(d["ssh_key"]) == fp:
+            return d
+    return None
+
+
+def device_by_ip(ip):
+    for d in load_devices():
+        if d.get("ip") == ip:
+            return d
+    return None
+
+
+def ssh_watch():
+    """Följer sshd i journalen: inloggningar, utloggningar och kommandon som skrivs i terminalen."""
+    if DRY or not shutil.which("journalctl"):
+        return
+    while True:
+        try:
+            pr = subprocess.Popen(["journalctl", "-f", "-n", "0", "-o", "json", "SYSLOG_IDENTIFIER=sshd", "+",
+                                   "SYSLOG_IDENTIFIER=sshd-session", "+", "SYSLOG_IDENTIFIER=xhu-ssh"],
+                                  stdout=subprocess.PIPE, text=True)
+            for line in pr.stdout:
+                try:
+                    j = json.loads(line)
+                except ValueError:
+                    continue
+                msg, ident = str(j.get("MESSAGE", "")), j.get("SYSLOG_IDENTIFIER", "")
+                if ident == "xhu-ssh":
+                    ssh_command(msg)
+                    continue
+                m = SSH_ACCEPT_RE.search(msg)
+                if m:
+                    user, ip, port, fp = m.group(2), m.group(3), int(m.group(4)), m.group(5) or ""
+                    d = device_by_fp(fp) if fp else None
+                    d = d or device_by_ip(ip)
+                    kind = "filer" if user == "xhudata" else "terminal"
+                    name = d["name"] if d else ip
+                    ssh_sessions[(ip, port)] = {"user": user, "device": name, "kind": kind, "since": int(now()), "last_cmd": "", "ip": ip, "port": port}
+                    if kind == "terminal":
+                        add_event("ssh", f"{name} loggade in i terminalen", f"SSH som {user} från {ip}")
+                    continue
+                m = SSH_GONE_RE.search(msg)
+                if m:
+                    sess = ssh_sessions.pop((m.group(1), int(m.group(2))), None)
+                    if sess and sess["kind"] == "terminal":
+                        add_event("ssh", f"{sess['device']} loggade ut ur terminalen", "")
+        except Exception as e:  # noqa: BLE001
+            print("ssh_watch:", e, flush=True)
+        time.sleep(5)
+
+
+def ssh_command(msg):
+    """En rad från /etc/profile.d/xhu-ssh.sh: "<ip> <port>|<kommando>". Visas på skärmen och i mobilen."""
+    head, _, cmd = msg.partition("|")
+    parts = head.split()
+    cmd = re.sub(r"[\x00-\x1f]", " ", cmd).strip()[:160]
+    if not cmd:
+        return
+    # lösenord och nycklar visas aldrig
+    cmd = re.sub(r"(passw\w*|token|key|secret|pat)(\s*[=:]?\s*)\S+", r"\1\2•••", cmd, flags=re.I)
+    cmd = re.sub(r"(github_pat_|ghp_)\w+", r"\1•••", cmd)
+    key = (parts[0], int(parts[1])) if len(parts) >= 2 and parts[1].isdigit() else None
+    sess = ssh_sessions.get(key) if key else None
+    who = sess["device"] if sess else (parts[0] if parts else "terminalen")
+    if sess:
+        sess["last_cmd"] = cmd
+    add_event("ssh-cmd", f"{who} i terminalen", "$ " + cmd)
+
+
+def ssh_live():
+    """Aktiva SSH-anslutningar just nu, med process-id så att de kan kopplas från."""
+    out = []
+    rc, txt = sh(["ss", "-tnpH", "state", "established", "( sport = :%d )" % SSH_PORT], 5) if not DRY else (0, "")
+    for line in txt.splitlines():
+        f = line.split()
+        if len(f) < 4:
+            continue
+        peer = f[3] if ":" in f[3] else f[2]
+        ip, _, port = peer.rpartition(":")
+        ip = ip.strip("[]").replace("::ffff:", "")
+        m = re.search(r"pid=(\d+)", line)
+        pid = int(m.group(1)) if m else 0
+        sess = ssh_sessions.get((ip, int(port or 0)), {})
+        user = sess.get("user")
+        if not user and pid:
+            try:
+                cmdl = open(f"/proc/{pid}/cmdline").read().replace("\0", " ")
+                mm = re.search(r"sshd(?:-session)?: (\S+?)(?:@| \[)", cmdl)
+                user = mm.group(1) if mm else ""
+            except OSError:
+                user = ""
+        d = device_by_ip(ip)
+        out.append({"id": f"{ip}:{port}", "ip": ip, "pid": pid, "user": user or "?",
+                    "kind": sess.get("kind") or ("filer" if user == "xhudata" else "terminal" if user else "loggar in"),
+                    "device": sess.get("device") or (d["name"] if d else ip), "since": sess.get("since"),
+                    "last_cmd": sess.get("last_cmd", "")})
+    return out
+
+
+def ssh_state():
+    c = ssh_conf()
+    devs = [{"id": d["id"], "name": d["name"], "has_key": bool(d.get("ssh_key")), "shell": bool(d.get("shell"))} for d in load_devices()]
+    recent = [e for e in list(events) if e.get("kind") in ("ssh", "ssh-cmd")][-10:][::-1]
+    return {**c, "port": SSH_PORT, "user": SHELL_USER, "files_user": "xhudata", "sessions": ssh_live(), "devices": devs, "recent": recent,
+            "sshd": unit_active("sshd.service") if not DRY else "active"}
+
+
+def ssh_kick(sid):
+    for x in ssh_live():
+        if x["id"] == sid and x["pid"]:
+            try:
+                os.kill(x["pid"], signal.SIGTERM)
+            except OSError:
+                return False
+            add_event("ssh", f"{x['device']} kopplades från", f"{'Terminalen' if x['kind'] == 'terminal' else 'Filerna'} stängdes.")
+            return True
+    return False
+
+
+# lokal nyckel för kommandot "xhu" i serverns terminal (läsbar bara för root och gruppen wheel)
+LOCAL_TOKEN_FILE = os.path.join(RUN, "local.token")
+
+
+def write_local_token():
+    tok = secrets.token_urlsafe(32)
+    try:
+        os.makedirs(RUN, exist_ok=True)
+        with open(LOCAL_TOKEN_FILE + ".tmp", "w") as f:
+            f.write(tok + "\n")
+        try:
+            import grp
+            os.chown(LOCAL_TOKEN_FILE + ".tmp", 0, grp.getgrnam("wheel").gr_gid)
+        except (KeyError, OSError, ImportError):
+            pass
+        os.chmod(LOCAL_TOKEN_FILE + ".tmp", 0o640)
+        os.replace(LOCAL_TOKEN_FILE + ".tmp", LOCAL_TOKEN_FILE)
+        os.chmod(RUN, 0o755)
+    except OSError:
+        pass
+    return tok
+
+
+LOCAL_TOKEN = None
+
+
 # ---------- fjärråtkomst (Tailscale) ----------
 remote_job = {"running": False, "auth_url": "", "error": ""}
 _ts_cache = [0, None]
@@ -1245,6 +1437,10 @@ class H(BaseHTTPRequestHandler):
                         x["seen"] = int(now())
                 save_devices(devs)
             return self.send(200, status())
+        if path == "/api/ssh":
+            if not find_device(self.token()):
+                return self.send(401, {"error": "inte parad"})
+            return self.send(200, ssh_state())
         if path == "/api/kiosk":
             # bara för serverns egen skärm (samma dator) – visar koden som ändå står på skärmen
             if self.client_address[0] not in ("127.0.0.1", "::1"):
@@ -1375,6 +1571,55 @@ class H(BaseHTTPRequestHandler):
             if not d:
                 return self.send(401, {"error": "inte parad"})
             act = data.get("action")
+            if act == "ssh_set":        # slå på/av filer (SFTP) och terminalen (SSH)
+                c = ssh_conf()
+                for k_ in ("sftp", "shell"):
+                    if k_ in data:
+                        c[k_] = bool(data[k_])
+                ssh_conf_save(c)
+                with lock:
+                    write_sftp_keys()
+                if not DRY and (c["sftp"] or c["shell"]) and unit_active("sshd.service") != "active":
+                    sh(["systemctl", "enable", "--now", "sshd.service"], 30)
+                if "shell" in data and not c["shell"]:    # terminalen av: koppla även från de som är inne
+                    for x in ssh_live():
+                        if x["kind"] == "terminal":
+                            ssh_kick(x["id"])
+                if "sftp" in data and not c["sftp"]:
+                    for x in ssh_live():
+                        if x["kind"] == "filer":
+                            ssh_kick(x["id"])
+                add_event("ssh", "SSH-inställningar ändrade", f"Filer: {'på' if c['sftp'] else 'av'} · Terminal: {'på' if c['shell'] else 'av'}")
+                return self.send(200, ssh_state())
+            if act == "ssh_device":     # får en parad enhet använda terminalen?
+                with lock:
+                    devs = load_devices()
+                    hit = next((x for x in devs if x.get("id") == str(data.get("device"))), None)
+                    if not hit:
+                        return self.send(404, {"error": "Okänd enhet"})
+                    hit["shell"] = bool(data.get("shell"))
+                    save_devices(devs)
+                    write_sftp_keys()
+                add_event("ssh", f"{hit['name']} {'får' if hit['shell'] else 'får inte längre'} använda terminalen", "")
+                return self.send(200, ssh_state())
+            if act == "ssh_key":        # lägg till/byt SSH-nyckel för en enhet (t.ex. mobilen med Termius)
+                key = str(data.get("key", "")).strip()
+                key = " ".join(key.split()[:2])
+                if not SSH_KEY_RE.match(key):
+                    return self.send(400, {"error": "Det ser inte ut som en publik SSH-nyckel (ssh-ed25519 … eller ssh-rsa …)."})
+                target = str(data.get("device") or d.get("id"))
+                with lock:
+                    devs = load_devices()
+                    hit = next((x for x in devs if x.get("id") == target), None)
+                    if not hit:
+                        return self.send(404, {"error": "Okänd enhet"})
+                    hit["ssh_key"] = key
+                    save_devices(devs)
+                    write_sftp_keys()
+                add_event("ssh", f"Ny SSH-nyckel för {hit['name']}", key_fingerprint(key))
+                return self.send(200, ssh_state())
+            if act == "ssh_kick":
+                return self.send(200 if ssh_kick(str(data.get("id"))) else 404, ssh_state())
             if act == "paircode":       # en parad enhet kan visa koden, så att nya enheter kan paras även utanför hemmet
                 with lock:
                     c = current_code()
@@ -2444,7 +2689,10 @@ def release_all():
 
 
 def main():
+    global LOCAL_TOKEN
     os.makedirs(STATE, exist_ok=True)
+    LOCAL_TOKEN = write_local_token()
+    threading.Thread(target=ssh_watch, daemon=True).start()
     try:
         os.remove(os.path.join(RUN, "releasing"))
     except OSError:
