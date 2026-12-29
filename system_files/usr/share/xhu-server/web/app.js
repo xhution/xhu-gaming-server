@@ -284,6 +284,8 @@ async function loadUsb() {
     const info = [v.disk.model, hs(v.size), v.fstype + (v.ro ? ' · skrivskyddad' : '')];
     if (v.mounted && v.free != null) info.push(hs(v.free) + ' ledigt');
     w.append(el('p', null, info.filter(Boolean).join(' · ')));
+    const hh = v.disk.health;
+    if (hh) w.append(el('p', hh.warn && hh.warn.length && hh.ok !== null && !hh.text.startsWith('Frisk') ? 'err' : 'muted', '🩺 ' + hh.text + (hh.temp ? ` · ${hh.temp} °C` : '') + (hh.hours ? ` · ${Math.round(hh.hours / 24)} dygn i drift` : '')));
     if (v.mounted) w.append(el('p', null, 'Finns i ' + v.path + ' – i Dolphin på speldatorn och i mediaservrarna.'));
     if (v.job) w.append(el('div', 'job', v.job)); else if (v.msg) w.append(el('div', 'job', v.msg));
     const b = el('div', 'btns');
@@ -496,3 +498,104 @@ function renderSsh(j) {
   box.append(el('p', 'muted', 'I terminalen: skriv xhu för status, xhu appar, xhu usb och mer. Allt som skrivs där syns på serverns skärm och här.'));
 }
 setInterval(loadSsh, 8000); setTimeout(loadSsh, 1200);
+
+// ---------- skötsel: notiser, diskarnas hälsa, säkerhetskopia, ström ----------
+let careBusy = false;
+async function loadCare(force) {
+  if (!token || (careBusy && !force)) return;
+  const r = await api('/api/care'); if (!r.ok) return; renderCare(r.j);
+}
+async function careAct(action, extra = {}) {
+  const r = await api('/api/admin', { method: 'POST', body: JSON.stringify({ action, ...extra }) });
+  if (!r.ok) { alert(r.j.error || 'Det gick inte'); return null; }
+  if (r.j.message) alert(r.j.message);
+  careBusy = false; loadCare(true); return r.j;
+}
+function renderCare(j) {
+  // notiser
+  const nb = $('push'); nb.replaceChildren();
+  const p = j.push;
+  if (p.ntfy) {
+    const topic = p.ntfy.split('/').pop();
+    nb.append(el('p', null, '📱 Notiser skickas till appen ntfy.'));
+    const a = el('a', 'btn lime', 'Prenumerera i ntfy'); a.href = 'ntfy://' + p.ntfy.replace('https://', ''); nb.append(a);
+    nb.append(el('p', 'muted', 'Installera appen ntfy från App Store, tryck på knappen ovan (eller lägg till ämnet ' + topic + ' i appen). Håll ämnet hemligt – den som kan det kan läsa notiserna.'));
+  } else {
+    nb.append(el('p', 'muted', 'Få besked i iPhonen när CS2 kraschar, en disk mår dåligt, strömmen går, någon loggar in i terminalen eller en uppdatering är klar. Gratis via appen ntfy – inget konto behövs.'));
+  }
+  const row = el('div', 'ctrl');
+  const bt = (t, cls, fn) => { const x = el('button', cls, t); x.addEventListener('click', fn); row.append(x); };
+  if (!p.ntfy) bt('Slå på notiser', 'lime', () => careAct('push_set', { new_topic: true }));
+  else { bt('Skicka testnotis', '', () => careAct('push_test')); bt('Stäng av', '', () => { if (confirm('Stäng av notiserna till ntfy?')) careAct('push_set', { ntfy: '' }); }); }
+  bt(p.discord ? 'Discord: på' : 'Lägg till Discord', '', () => {
+    const u = prompt(p.discord ? 'Discord-webhook (tom = ta bort):' : 'Klistra in en Discord-webhook (Serverinställningar → Integrationer → Webhooks):', '');
+    if (u !== null) careAct('push_set', { discord: u });
+  });
+  nb.append(row);
+  if (p.ntfy || p.discord) {
+    const g = el('div', 'checks');
+    for (const [k, label] of Object.entries(p.labels)) {
+      const l = el('label', 'check'); const c = el('input'); c.type = 'checkbox'; c.checked = p.groups.includes(k);
+      c.addEventListener('change', () => { const gs = [...g.querySelectorAll('input')].filter((x) => x.checked).map((x) => x.dataset.k); careAct('push_set', { groups: gs }); });
+      c.dataset.k = k; l.append(c, ' ' + label); g.append(l);
+    }
+    nb.append(g);
+  }
+  // diskarnas hälsa
+  const hb = $('health'); hb.replaceChildren();
+  if (!j.smart.length) hb.append(el('p', 'muted', 'Kollas varje natt kl 04 och när en ny disk sätts i.'));
+  for (const d of j.smart) {
+    const w = el('div', 'item'); const left = el('div');
+    const bad = d.warn && d.warn.length && !d.text.startsWith('Frisk');
+    left.append(el('b', null, d.name || d.path), el('div', bad ? 'err' : 'muted', d.text + (d.temp ? ` · ${d.temp} °C` : '') + (d.hours ? ` · ${Math.round(d.hours / 24)} dygn i drift` : '') + (d.wear != null ? ` · slitage ${d.wear} %` : '')));
+    w.append(left, el('span', 'muted', d.checked ? new Date(d.checked * 1000).toLocaleDateString('sv-SE') : '')); hb.append(w);
+  }
+  const hr = el('div', 'ctrl'); const hbtn = el('button', null, 'Kolla nu'); hbtn.addEventListener('click', async () => { hbtn.textContent = 'Kollar …'; await careAct('smart_now'); setTimeout(() => loadCare(true), 15000); });
+  hr.append(hbtn); hb.append(hr);
+  // säkerhetskopia av servern
+  const sb = $('srvb'); sb.replaceChildren();
+  const b = j.srvbackup;
+  sb.append(el('p', b.enabled ? null : 'muted', b.enabled ? `💾 Varje natt kl 03 till ${b.vol_name}. ` + (b.last ? (b.last_ok ? '✓ ' : '✗ ') + b.last_msg + ' · ' + new Date(b.last * 1000).toLocaleString('sv-SE') : 'Ingen kopia än.')
+    : 'Sparar serverns inställningar – parade enheter, apparnas inställningar, CS2-profiler, nycklar och fingeravtryck – krypterat på en USB-disk. Efter en ominstallation är allt tillbaka på fem minuter. Själva speldatan (t.ex. CS2) ingår inte.'));
+  const sr = el('div', 'ctrl');
+  const sbt = (t, cls, fn) => { const x = el('button', cls, t); x.addEventListener('click', fn); sr.append(x); };
+  sbt(b.enabled ? 'Ändra' : 'Slå på', b.enabled ? '' : 'lime', () => {
+    careBusy = true;
+    const f = el('div', 'form');
+    const sel = el('select'); for (const o of j.places) { const op = el('option', null, o.name); op.value = o.id; op.disabled = !o.ok; if (o.id === b.vol) op.selected = true; sel.append(op); }
+    const pw = el('input'); pw.type = 'password'; pw.placeholder = b.enabled ? 'Lämna tomt för att behålla lösenordet' : 'Minst 8 tecken';
+    f.append(el('label', null, 'Spara på disken'), sel, el('label', null, 'Lösenord för säkerhetskopian'), pw,
+      el('small', null, 'Lösenordet behövs för att återställa. Skriv ner det någonstans – utan det går kopian inte att öppna.'));
+    const bb = el('div', 'btns'); const ok = el('button', 'lime', 'Spara'); const no = el('button', null, 'Avbryt'); bb.append(ok, no); f.append(bb);
+    ok.addEventListener('click', () => careAct('srvb_set', { vol: sel.value, pass: pw.value }));
+    no.addEventListener('click', () => { careBusy = false; loadCare(true); });
+    sb.append(f);
+  });
+  if (b.enabled) sbt('Säkerhetskopiera nu', '', () => careAct('srvb_now'));
+  if (b.found.length) sbt('Återställ …', '', () => {
+    careBusy = true;
+    const f = el('div', 'form'); const sel = el('select');
+    for (const x of b.found) { const op = el('option', null, `${x.file.replace('xhu-server-', '').replace('.tar.gz.enc', '')} · ${x.vol_name}`); op.value = x.vol + '|' + x.file; sel.append(op); }
+    const pw = el('input'); pw.type = 'password'; pw.placeholder = 'Lösenordet för säkerhetskopian';
+    f.append(el('label', null, 'Vilken kopia?'), sel, pw, el('small', null, 'Allt i kopian ersätter serverns nuvarande inställningar, och servern startar om. Den här enheten kan behöva paras ihop igen.'));
+    const bb = el('div', 'btns'); const ok = el('button', 'danger', 'Återställ'); const no = el('button', null, 'Avbryt'); bb.append(ok, no); f.append(bb);
+    ok.addEventListener('click', () => { if (!confirm('Återställa servern från kopian? Den startar om.')) return; const [vol, file] = sel.value.split('|'); careAct('srvb_restore', { vol, file, pass: pw.value }); });
+    no.addEventListener('click', () => { careBusy = false; loadCare(true); });
+    sb.append(f);
+  });
+  sb.append(sr);
+  // ström och värme
+  const pb = $('power'); pb.replaceChildren();
+  const pi = j.power;
+  if (pi.bat) {
+    pb.append(el('p', null, `${pi.ac ? '🔌 Laddare i' : '🔋 På batteri'} · ${pi.pct} % · ${({ Charging: 'laddar', Discharging: 'laddar ur', Full: 'fullt', 'Not charging': 'laddar inte' })[pi.status] || pi.status}`));
+    pb.append(el('p', 'muted', 'Går strömmen säger servern till, och vid 8 % stänger den av ordentligt så att inga filer går sönder.'));
+    if (pi.limit_supported) {
+      const r2 = el('div', 'ctrl'); const n = el('input'); n.type = 'number'; n.min = 50; n.max = 100; n.value = pi.limit || 80;
+      const go = el('button', null, 'Sätt laddgräns'); go.addEventListener('click', () => careAct('power_limit', { pct: Number(n.value) }));
+      r2.append(n, go); pb.append(el('label', null, 'Ladda bara till (%) – skonar batteriet när servern alltid sitter i laddaren'), r2);
+    } else pb.append(el('p', 'muted', 'Laddgräns: den här datorn låter inte Linux styra laddningen. Batteriet är serverns reservström vid strömavbrott – låt det sitta kvar, men håll koll så att det inte sväller.'));
+  } else pb.append(el('p', 'muted', 'Inget batteri hittat.'));
+  pb.append(el('p', 'muted', 'Värme: du får en notis om processorn håller över 95 °C i mer än en minut.'));
+}
+setInterval(() => loadCare(false), 20000); setTimeout(() => loadCare(false), 1500);

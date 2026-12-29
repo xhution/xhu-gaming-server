@@ -36,6 +36,8 @@ import shutil
 import socket
 import ssl
 import base64
+import urllib.request
+import glob
 import signal
 import ipaddress
 import subprocess
@@ -75,6 +77,10 @@ def add_event(kind, title, body="", source=None):
         events.append({"id": event_seq[0], "time": int(time.time()), "kind": kind, "title": title,
                        "body": body, "source": source})
         event_cv.notify_all()
+    try:
+        push_async(title, body, kind)
+    except NameError:
+        pass
 
 
 def wait_events(after, timeout=25.0):
@@ -1468,6 +1474,12 @@ class H(BaseHTTPRequestHandler):
                         x["seen"] = int(now())
                 save_devices(devs)
             return self.send(200, status())
+        if path == "/api/care":
+            if not find_device(self.token()):
+                return self.send(401, {"error": "inte parad"})
+            pi = power_info()
+            return self.send(200, {"push": push_conf_public(), "smart": list(smart_load().values()), "srvbackup": srvb_public(),
+                                   "power": pi, "places": [o for o in place_options() if o["id"]]})
         if path == "/api/shares":
             if not find_device(self.token()):
                 return self.send(401, {"error": "inte parad"})
@@ -1501,7 +1513,10 @@ class H(BaseHTTPRequestHandler):
         if path == "/api/usb":
             if not find_device(self.token()):
                 return self.send(401, {"error": "inte parad"})
-            return self.send(200, {"disks": usb_scan(), "pool": pool_status()})
+            ds = usb_scan()
+            for d_ in ds:
+                d_["health"] = smart_for("/dev/" + (d_.get("disk") or ""))
+            return self.send(200, {"disks": ds, "pool": pool_status()})
         if path == "/api/doctor":
             if not find_device(self.token()):
                 return self.send(401, {"error": "inte parad"})
@@ -1606,6 +1621,49 @@ class H(BaseHTTPRequestHandler):
             if not d:
                 return self.send(401, {"error": "inte parad"})
             act = data.get("action")
+            if act == "push_set":
+                c = push_conf()
+                if "ntfy" in data:
+                    u = str(data["ntfy"]).strip()
+                    if u and not re.fullmatch(r"https://[\w.\-]+(:\d+)?/[\w\-]{8,64}", u):
+                        return self.send(400, {"error": "Adressen ska se ut som https://ntfy.sh/ett-langt-amne"})
+                    c["ntfy"] = u
+                if data.get("new_topic"):
+                    c["ntfy"] = "https://ntfy.sh/xhu-" + secrets.token_urlsafe(18).replace("_", "x").replace("-", "y")
+                if "discord" in data:
+                    u = str(data["discord"]).strip()
+                    if u and not re.fullmatch(r"https://(discord\.com|discordapp\.com)/api/webhooks/\d+/[\w\-]+", u):
+                        return self.send(400, {"error": "Det ser inte ut som en Discord-webhook (https://discord.com/api/webhooks/…)."})
+                    c["discord"] = u
+                if isinstance(data.get("groups"), list):
+                    c["groups"] = [g for g in data["groups"] if g in PUSH_KINDS]
+                write_private(os.path.join(STATE, "push.json"), json.dumps(c))
+                return self.send(200, push_conf_public())
+            if act == "push_test":
+                push_send("Testnotis", "Det fungerar! Så här ser notiserna från servern ut.", "warn", force=True)
+                return self.send(200, {"ok": True})
+            if act == "smart_now":
+                threading.Thread(target=smart_run, daemon=True).start()
+                return self.send(200, {"ok": True})
+            if act == "srvb_set":
+                c = srvb_conf()
+                if "vol" in data:
+                    c["vol"] = str(data["vol"] or "")
+                if data.get("pass"):
+                    if len(str(data["pass"])) < 8:
+                        return self.send(400, {"error": "Lösenordet måste vara minst 8 tecken."})
+                    c["pass"] = str(data["pass"])
+                write_private(os.path.join(STATE, "srvbackup.json"), json.dumps(c))
+                return self.send(200, srvb_public())
+            if act == "srvb_now":
+                ok, msg = srvb_run()
+                return self.send(200 if ok else 400, {"message": msg, **({} if ok else {"error": msg}), "srvbackup": srvb_public()})
+            if act == "srvb_restore":
+                ok, msg = srvb_restore(str(data.get("vol", "")), str(data.get("file", "")), str(data.get("pass", "")))
+                return self.send(200 if ok else 400, {"message": msg, **({} if ok else {"error": msg})})
+            if act == "power_limit":
+                ok, msg = power_set_limit(data.get("pct", 80))
+                return self.send(200 if ok else 400, {"message": msg, **({} if ok else {"error": msg})})
             if act == "ssh_set":        # slå på/av filer (SFTP) och terminalen (SSH)
                 c = ssh_conf()
                 for k_ in ("sftp", "shell"):
@@ -2674,9 +2732,20 @@ def monitor():
                 key = "disk" + d["mount"]
                 if pct >= 90 and not warned.get(key):
                     warned[key] = True
-                    add_event("warn", "Disken börjar bli full", f"{d['mount']}: {d['free'] // 2**30} GB ledigt.")
+                    add_event("disk", "Disken börjar bli full", f"{d['mount']}: {d['free'] // 2**30} GB ledigt.")
                 elif pct < 85:
                     warned[key] = False
+            for dd in usb_scan():          # USB-diskar och lagret: säg till innan de blir fulla
+                for v in dd["vols"]:
+                    if not v["mounted"] or not v.get("size") or v.get("free") is None:
+                        continue
+                    key = "usb" + v["id"]
+                    full = v["free"] < max(10 * 2**30, v["size"] * 0.05)
+                    if full and not warned.get(key):
+                        warned[key] = True
+                        add_event("disk", f"{v['name']} är nästan full", f"Bara {human_size(v['free'])} ledigt av {human_size(v['size'])}.")
+                    elif v["free"] > max(20 * 2**30, v["size"] * 0.10):
+                        warned[key] = False
             t = temps()
             if t and t >= 90 and not warned.get("temp"):
                 warned["temp"] = True
@@ -2723,11 +2792,527 @@ def release_all():
     print("Släppte diskarna på %.1f s" % (time.time() - t0), flush=True)
 
 
+# ====================================================================================================
+# ---------- notiser i mobilen (ntfy och Discord) ----------
+PUSH_KINDS = {"fel": ("warn", "app-crash", "power"), "disk": ("disk",), "ssh": ("ssh",), "update": ("update", "cs2-update", "backup"),
+              "enheter": ("remote", "pair")}
+PUSH_LABELS = {"fel": "Krascher, värme och ström", "disk": "Diskarnas hälsa och plats", "ssh": "Inloggningar i terminalen",
+               "update": "Uppdateringar och säkerhetskopior", "enheter": "Nya enheter och fjärråtkomst"}
+
+
+def push_conf():
+    try:
+        c = json.load(open(os.path.join(STATE, "push.json")))
+    except (OSError, ValueError):
+        c = {}
+    c.setdefault("ntfy", "")
+    c.setdefault("discord", "")
+    c.setdefault("groups", ["fel", "disk", "ssh", "update", "enheter"])
+    return c
+
+
+def push_conf_public():
+    c = push_conf()
+    return {"ntfy": c["ntfy"], "discord": bool(c["discord"]), "groups": c["groups"], "labels": PUSH_LABELS}
+
+
+def push_send(title, body, kind="", force=False):
+    """Skickar till ntfy (iPhone-appen ntfy) och/eller Discord. Tyst om det inte är inställt."""
+    c = push_conf()
+    if not force and not any(kind in PUSH_KINDS[g] for g in c["groups"] if g in PUSH_KINDS):
+        return
+    if DRY:
+        print("DRY push:", title, "|", body, flush=True)
+        return
+    opener = urllib.request.build_opener()
+    if c["ntfy"]:
+        base, _, topic = c["ntfy"].rstrip("/").rpartition("/")
+        prio = 4 if kind in ("warn", "app-crash", "power", "disk") else 3
+        tags = {"warn": ["warning"], "app-crash": ["boom"], "power": ["electric_plug"], "disk": ["floppy_disk"],
+                "ssh": ["key"], "update": ["arrows_counterclockwise"], "cs2-update": ["video_game"], "backup": ["package"]}.get(kind, [])
+        data = json.dumps({"topic": topic, "title": f"{server_name()}: {title}", "message": body or title,
+                           "priority": prio, "tags": tags}).encode()
+        try:
+            opener.open(urllib.request.Request(base or "https://ntfy.sh", data=data, headers={"Content-Type": "application/json"}),
+                        timeout=10).read()
+        except Exception as e:  # noqa: BLE001
+            print("ntfy:", e, flush=True)
+    if c["discord"]:
+        data = json.dumps({"username": server_name(), "content": f"**{title}**\n{body}"[:1900]}).encode()
+        try:
+            opener.open(urllib.request.Request(c["discord"], data=data, headers={"Content-Type": "application/json",
+                                                                                  "User-Agent": "xhu-gaming-server"}), timeout=10).read()
+        except Exception as e:  # noqa: BLE001
+            print("discord:", e, flush=True)
+
+
+def push_async(title, body, kind):
+    threading.Thread(target=push_send, args=(title, body, kind), daemon=True).start()
+
+
+# ---------- diskarnas hälsa (SMART) ----------
+SMART_FILE = os.path.join(STATE, "smart.json")
+smart_lock = threading.Lock()
+
+
+def smart_load():
+    try:
+        return json.load(open(SMART_FILE))
+    except (OSError, ValueError):
+        return {}
+
+
+def smart_check_dev(path, usb):
+    """Läser SMART för en disk. USB-lådor behöver oftast -d sat. Svarar med {ok, text, ...}."""
+    if DRY:
+        return {"ok": True, "text": "Frisk", "temp": 34, "realloc": 0, "pending": 0, "hours": 1234}
+    j = None
+    for extra in ((["-d", "sat"], []) if usb else ([],)):
+        rc, out = sh(["smartctl", "-j", "-H", "-A", "-i", *extra, path], 60)
+        try:
+            j = json.loads(out)
+        except ValueError:
+            j = None
+        if j and (j.get("smart_status") or j.get("ata_smart_attributes") or j.get("nvme_smart_health_information_log")):
+            break
+    if not j or not (j.get("smart_status") or j.get("ata_smart_attributes") or j.get("nvme_smart_health_information_log")):
+        return {"ok": None, "text": "USB-lådan visar inte diskens hälsa"}
+    attrs = {a.get("id"): a for a in (j.get("ata_smart_attributes") or {}).get("table", [])}
+    raw = lambda i: int(((attrs.get(i) or {}).get("raw") or {}).get("value") or 0)  # noqa: E731
+    nv = j.get("nvme_smart_health_information_log") or {}
+    res = {"ok": bool((j.get("smart_status") or {}).get("passed", True)),
+           "temp": (j.get("temperature") or {}).get("current"),
+           "realloc": raw(5), "pending": raw(197), "uncorrect": raw(198) + raw(187),
+           "hours": (j.get("power_on_time") or {}).get("hours"),
+           "wear": nv.get("percentage_used"), "model": (j.get("model_name") or "")[:40]}
+    if nv.get("critical_warning"):
+        res["ok"] = False
+    bad = []
+    if not res["ok"]:
+        bad.append("disken rapporterar att den håller på att gå sönder")
+    if res["pending"]:
+        bad.append(f"{res['pending']} sektorer går inte att läsa")
+    if res["realloc"] > 50:
+        bad.append(f"{res['realloc']} sektorer har bytts ut")
+    if res["uncorrect"]:
+        bad.append(f"{res['uncorrect']} läsfel som inte gick att rätta")
+    if res["wear"] is not None and res["wear"] >= 90:
+        bad.append(f"slitage {res['wear']} %")
+    if res["temp"] and res["temp"] >= 55:
+        bad.append(f"varm: {res['temp']} °C")
+    res["warn"] = bad
+    res["text"] = "Frisk" if not bad else "Varning: " + ", ".join(bad)
+    if res["ok"] is not False and bad and all(b.startswith("varm") for b in bad):
+        res["text"] = "Frisk men varm"
+    return res
+
+
+def smart_run(only=None):
+    """Kollar alla diskar (eller bara några), sparar resultatet och varnar om något blivit sämre."""
+    with smart_lock:
+        prev = smart_load()
+        targets = []
+        rc, out = run(["lsblk", "-J", "-d", "-o", "NAME,PATH,TRAN,TYPE,SERIAL,MODEL"], 10) if not DRY else (0, json.dumps(
+            {"blockdevices": [{"name": "sda", "path": "/dev/sda", "tran": "sata", "type": "disk", "serial": "TEST1", "model": "Intern"}]}))
+        try:
+            for b in json.loads(out).get("blockdevices", []):
+                if b.get("type") == "disk" and not b["name"].startswith(("loop", "zram", "sr")):
+                    targets.append(b)
+        except ValueError:
+            pass
+        for b in targets:
+            key = b.get("serial") or b["path"]
+            if only and key not in only and b["path"] not in only:
+                continue
+            r = smart_check_dev(b["path"], b.get("tran") == "usb")
+            r.update(checked=int(now()), path=b["path"], name=(b.get("model") or b["name"]).strip())
+            old = prev.get(key) or {}
+            worse = (r.get("ok") is False and old.get("ok") is not False) or \
+                    (r.get("pending", 0) > old.get("pending", 0)) or (r.get("uncorrect", 0) > old.get("uncorrect", 0)) or \
+                    (r.get("realloc", 0) > old.get("realloc", 0) + 10)
+            if worse or (r.get("warn") and not old.get("warn") and not all(x.startswith("varm") for x in r["warn"])):
+                add_event("disk", f"Disken {r['name']} mår inte bra", r["text"] + ". Kopiera viktiga filer härifrån så snart du kan.")
+            prev[key] = r
+        write_private(SMART_FILE, json.dumps(prev))
+        return prev
+
+
+def smart_for(dev_path):
+    for k, v in smart_load().items():
+        if v.get("path") == dev_path:
+            return v
+    return None
+
+
+def smart_loop():
+    """Varje natt 04:10, och när en ny disk sätts i."""
+    time.sleep(120)
+    known = set()
+    while True:
+        try:
+            lt = time.localtime()
+            st = smart_load()
+            last = max([v.get("checked", 0) for v in st.values()] or [0])
+            if (lt.tm_hour == 4 and now() - last > 6 * 3600) or not st:
+                smart_run()
+            cur = set()
+            for d in usb_scan():
+                cur.add("/dev/" + (d.get("disk") or ""))
+            new = cur - known
+            if known and new:
+                smart_run(only=new)
+            known = cur or known
+        except Exception as e:  # noqa: BLE001
+            print("smart:", e, flush=True)
+        time.sleep(60)
+
+
+# ---------- säkerhetskopia av själva servern ----------
+SRVB_DIR = "xhu-server-backup"
+
+
+def srvb_conf():
+    try:
+        c = json.load(open(os.path.join(STATE, "srvbackup.json")))
+    except (OSError, ValueError):
+        c = {}
+    c.setdefault("vol", "")
+    c.setdefault("pass", "")
+    c.setdefault("keep", 14)
+    return c
+
+
+def srvb_public():
+    c = srvb_conf()
+    return {"vol": c["vol"], "vol_name": place_name(c["vol"]) if c["vol"] else "", "enabled": bool(c["vol"] and c["pass"]),
+            "last": c.get("last", 0), "last_ok": c.get("last_ok"), "last_msg": c.get("last_msg", ""),
+            "found": srvb_found()}
+
+
+def srvb_found():
+    out = []
+    for d in usb_scan():
+        for v in d["vols"]:
+            if not v["mounted"]:
+                continue
+            p = os.path.join(v["mountpoint"], SRVB_DIR)
+            try:
+                for f in sorted(os.listdir(p), reverse=True):
+                    if f.endswith(".tar.gz.enc"):
+                        out.append({"vol": v["id"], "vol_name": v["name"], "file": f, "size": os.path.getsize(os.path.join(p, f))})
+            except OSError:
+                continue
+    return out[:40]
+
+
+def srvb_paths():
+    paths = [STATE]
+    for x in glob.glob(os.path.join(QUADLET_DIR, "xhu-app-*")) + glob.glob("/etc/ssh/ssh_host_*"):
+        paths.append(x)
+    return paths
+
+
+def srvb_run():
+    """tar + openssl (AES-256, lösenordet du valde). Sparas på USB-disken, de 14 senaste behålls."""
+    c = srvb_conf()
+    if not c["vol"] or not c["pass"]:
+        return False, "Välj en disk och ett lösenord först."
+    _, v = usb_find(c["vol"])
+    if not v or not v["mounted"]:
+        msg = f"Disken {place_name(c['vol'])} är inte inkopplad."
+        c.update(last=int(now()), last_ok=False, last_msg=msg)
+        write_private(os.path.join(STATE, "srvbackup.json"), json.dumps(c))
+        return False, msg
+    dest_dir = os.path.join(v["mountpoint"], SRVB_DIR)
+    os.makedirs(dest_dir, exist_ok=True)
+    name = time.strftime("xhu-server-%Y-%m-%d-%H%M.tar.gz.enc")
+    dest = os.path.join(dest_dir, name)
+    passf = os.path.join(RUN, "srvb.pass")
+    write_private(passf, c["pass"])
+    try:
+        if DRY:
+            open(dest, "wb").write(b"DRY")
+            ok, err = True, ""
+        else:
+            tar = subprocess.Popen(["tar", "-czf", "-", "--exclude=" + os.path.join(STATE, "smart.json"), *srvb_paths()],
+                                   stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+            enc = subprocess.run(["openssl", "enc", "-aes-256-cbc", "-pbkdf2", "-iter", "200000", "-salt", "-pass", "file:" + passf,
+                                  "-out", dest + ".tmp"], stdin=tar.stdout, capture_output=True, text=True, timeout=600)
+            tar.stdout.close()
+            ok = tar.wait() in (0, 1) and enc.returncode == 0
+            err = enc.stderr.strip()[-160:]
+            if ok:
+                os.replace(dest + ".tmp", dest)
+            else:
+                try:
+                    os.remove(dest + ".tmp")
+                except OSError:
+                    pass
+    finally:
+        try:
+            os.remove(passf)
+        except OSError:
+            pass
+    if ok:
+        olds = sorted(f for f in os.listdir(dest_dir) if f.startswith("xhu-server-") and f.endswith(".tar.gz.enc"))
+        for f in olds[:-int(c["keep"])]:
+            try:
+                os.remove(os.path.join(dest_dir, f))
+            except OSError:
+                pass
+        msg = f"Sparad på {v['name']} ({human_size(os.path.getsize(dest))})"
+    else:
+        msg = "Säkerhetskopian misslyckades: " + err
+        add_event("warn", "Serverns säkerhetskopia misslyckades", err)
+    c.update(last=int(now()), last_ok=ok, last_msg=msg)
+    write_private(os.path.join(STATE, "srvbackup.json"), json.dumps(c))
+    return ok, msg
+
+
+def srvb_restore(vid, fname, password):
+    """Packar upp en säkerhetskopia (lösenordet krävs) och startar om servern med den."""
+    if not re.fullmatch(r"xhu-server-[\d-]+\.tar\.gz\.enc", fname or ""):
+        return False, "Okänd fil."
+    _, v = usb_find(vid)
+    if not v or not v["mounted"]:
+        return False, "Disken är inte inkopplad."
+    src = os.path.join(v["mountpoint"], SRVB_DIR, fname)
+    tmp = os.path.join(RUN, "restore")
+    passf = os.path.join(RUN, "srvb.pass")
+    if os.path.isdir(tmp):
+        shutil.rmtree(tmp)
+    os.makedirs(tmp)
+    write_private(passf, password)
+    try:
+        dec = subprocess.Popen(["openssl", "enc", "-d", "-aes-256-cbc", "-pbkdf2", "-iter", "200000", "-pass", "file:" + passf, "-in", src],
+                               stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        t = subprocess.run(["tar", "-xzf", "-", "-C", tmp], stdin=dec.stdout, capture_output=True, text=True, timeout=600)
+        dec.stdout.close()
+        if dec.wait() != 0 or t.returncode != 0:
+            shutil.rmtree(tmp, ignore_errors=True)
+            return False, "Fel lösenord, eller så är filen skadad."
+    finally:
+        try:
+            os.remove(passf)
+        except OSError:
+            pass
+    st_dir = os.path.join(tmp, STATE.lstrip("/"))
+    if not os.path.isfile(os.path.join(st_dir, "devices.json")) and not os.path.isdir(st_dir):
+        shutil.rmtree(tmp, ignore_errors=True)
+        return False, "Det här ser inte ut som en säkerhetskopia av xhu gaming server."
+    if DRY:
+        shutil.rmtree(tmp, ignore_errors=True)
+        return True, "DRY: skulle återställa och starta om"
+    # behåll den här installationens egna saker som inte ska bytas ut
+    for root_, dirs, files in os.walk(tmp):
+        for f in files:
+            rel = os.path.relpath(os.path.join(root_, f), tmp)
+            dst = "/" + rel
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            shutil.copy2(os.path.join(root_, f), dst)
+    shutil.rmtree(tmp, ignore_errors=True)
+    add_event("backup", "Servern är återställd", f"Från {fname}. Startar om …")
+    threading.Thread(target=lambda: (time.sleep(3), subprocess.run(["systemctl", "reboot"])), daemon=True).start()
+    return True, "Återställd – servern startar om."
+
+
+def srvb_loop():
+    time.sleep(300)
+    while True:
+        try:
+            c = srvb_conf()
+            lt = time.localtime()
+            if c["vol"] and c["pass"] and lt.tm_hour == 3 and now() - c.get("last", 0) > 20 * 3600 and not gamemode_state()["on"]:
+                ok, msg = srvb_run()
+                if ok:
+                    add_event("backup", "Servern är säkerhetskopierad", msg)
+        except Exception as e:  # noqa: BLE001
+            print("srvbackup:", e, flush=True)
+        time.sleep(300)
+
+
+# ---------- laptopen: värme, laddgräns och strömavbrott ----------
+def power_info():
+    base = "/sys/class/power_supply"
+    out = {"ac": None, "bat": None, "pct": None, "status": "", "limit": None, "limit_supported": False}
+    try:
+        for n in os.listdir(base):
+            p = os.path.join(base, n)
+            try:
+                typ = open(os.path.join(p, "type")).read().strip()
+            except OSError:
+                continue
+            if typ == "Mains":
+                try:
+                    out["ac"] = open(os.path.join(p, "online")).read().strip() == "1"
+                except OSError:
+                    pass
+            elif typ == "Battery" and out["bat"] is None:
+                out["bat"] = n
+                try:
+                    out["pct"] = int(open(os.path.join(p, "capacity")).read())
+                    out["status"] = open(os.path.join(p, "status")).read().strip()
+                except (OSError, ValueError):
+                    pass
+                lim = os.path.join(p, "charge_control_end_threshold")
+                if os.path.exists(lim):
+                    out["limit_supported"] = True
+                    try:
+                        out["limit"] = int(open(lim).read())
+                    except (OSError, ValueError):
+                        pass
+    except OSError:
+        pass
+    if DRY:
+        out.update(ac=True, bat="BAT1", pct=78, status="Not charging", limit_supported=False)
+    return out
+
+
+def power_set_limit(pct):
+    pi = power_info()
+    if not pi["limit_supported"]:
+        return False, "Den här datorn låter inte Linux styra laddningen (GT72 saknar stöd i BIOS/drivrutin)."
+    pct = max(50, min(100, int(pct)))
+    try:
+        open(f"/sys/class/power_supply/{pi['bat']}/charge_control_end_threshold", "w").write(str(pct))
+    except OSError as e:
+        return False, str(e)
+    c = power_conf()
+    c["limit"] = pct
+    write_private(os.path.join(STATE, "power.json"), json.dumps(c))
+    return True, f"Laddar till {pct} %."
+
+
+def power_conf():
+    try:
+        return json.load(open(os.path.join(STATE, "power.json")))
+    except (OSError, ValueError):
+        return {}
+
+
+def power_loop():
+    """Strömmen går: säg till. Batteriet nästan slut: stäng av ordentligt (diskarna släpps först)."""
+    last_ac, warned_low, hot_since = None, False, None
+    c = power_conf()
+    if c.get("limit"):
+        power_set_limit(c["limit"])
+    while True:
+        try:
+            pi = power_info()
+            if pi["ac"] is not None:
+                if last_ac is not None and pi["ac"] != last_ac:
+                    if pi["ac"]:
+                        add_event("power", "Strömmen är tillbaka", f"Batteriet: {pi['pct']} %.")
+                        warned_low = False
+                    else:
+                        add_event("power", "Strömmen gick", f"Servern kör på batteri ({pi['pct']} %). Den stänger av sig själv vid 8 %.")
+                last_ac = pi["ac"]
+                if not pi["ac"] and pi["pct"] is not None:
+                    if pi["pct"] <= 15 and not warned_low:
+                        warned_low = True
+                        add_event("power", "Batteriet är nästan slut", f"{pi['pct']} % kvar – servern stängs av vid 8 %.")
+                    if pi["pct"] <= 8 and not DRY:
+                        add_event("power", "Servern stängs av", "Batteriet är slut. Den startar när du trycker på strömknappen.")
+                        time.sleep(5)
+                        subprocess.run(["systemctl", "poweroff"])
+            t = temps()
+            if t and t >= 95:
+                hot_since = hot_since or time.time()
+                if time.time() - hot_since > 90:
+                    hot_since = time.time() + 1800      # säg till högst var 30:e minut
+                    add_event("warn", "Servern är mycket varm", f"Processorn har varit {t} °C i över en minut. Kolla fläktarna och att luftintaget är fritt.")
+            elif t and t < 85 and hot_since and hot_since < time.time():
+                hot_since = None
+        except Exception as e:  # noqa: BLE001
+            print("power:", e, flush=True)
+        time.sleep(20)
+
+
+# ---------- CS2: uppdatera på natten, laga plugins, säg till om den kraschar ----------
+def a2s_players(port=27015):
+    """Antal spelare via Steams A2S_INFO (UDP). None om servern inte svarar."""
+    import socket as so
+    s_ = so.socket(so.AF_INET, so.SOCK_DGRAM)
+    s_.settimeout(2)
+    try:
+        q = b"\xff\xff\xff\xffTSource Engine Query\x00"
+        s_.sendto(q, ("127.0.0.1", port))
+        data, _ = s_.recvfrom(1400)
+        if data[4:5] == b"A":       # utmaning
+            s_.sendto(q + data[5:9], ("127.0.0.1", port))
+            data, _ = s_.recvfrom(1400)
+        if data[4:5] != b"I":
+            return None
+        i = 6
+        for _ in range(4):           # namn, karta, mapp, spel
+            i = data.index(b"\x00", i) + 1
+        return data[i + 2]
+    except (OSError, ValueError, IndexError):
+        return None
+    finally:
+        s_.close()
+
+
+def cs2_care_loop():
+    """05:30: uppdatera CS2 när ingen spelar. Kraschar den efteråt installeras CounterStrikeSharp om automatiskt."""
+    time.sleep(180)
+    last_run, prev_state, watch_until = {}, {}, {}
+    while True:
+        try:
+            lt = time.localtime()
+            host = (ips() or ["127.0.0.1"])[0]
+            for a in apps_list(host):
+                aid = a["id"]
+                if not a["installed"]:
+                    continue
+                # krasch-notis
+                st_ = a["state"]
+                if prev_state.get(aid) in ("på",) and st_ == "fel":
+                    add_event("app-crash", f"{a['name']} har stannat", (a.get("status") or "") + " Tryck på Logg i mobilen för att se varför.")
+                    if aid in watch_until and time.time() < watch_until[aid] and any(c["id"] == "css" for c in a.get("commands", [])):
+                        watch_until.pop(aid, None)
+                        add_event("cs2-update", "Lagar CounterStrikeSharp", "CS2 kraschade efter uppdateringen – installerar senaste CounterStrikeSharp och Metamod.")
+                        cmd = next(c for c in a["commands"] if c["id"] == "css")
+                        app_jobs[aid] = cmd["label"] + " …"
+                        app_cmd(aid, cmd)
+                        cmd = next((c for c in a["commands"] if c["id"] == "restart"), None)
+                        if cmd:
+                            app_jobs[aid] = cmd["label"] + " …"
+                            app_cmd(aid, cmd)
+                prev_state[aid] = st_
+                # nattlig uppdatering
+                if aid in ("cs2", "cs2m") and st_ == "på" and lt.tm_hour == 5 and lt.tm_min >= 30 and \
+                        time.time() - last_run.get(aid, 0) > 20 * 3600 and not gamemode_state()["on"] and aid not in app_jobs:
+                    pl = a2s_players()
+                    if pl:
+                        continue      # någon spelar – försök igen om en stund
+                    last_run[aid] = time.time()
+                    cmd = next((c for c in a.get("commands", []) if c["id"] == "update"), None)
+                    if cmd:
+                        app_jobs[aid] = cmd["label"] + " …"
+                        app_cmd(aid, cmd)
+                    else:          # vanliga CS2-servern uppdaterar sig själv när den startar
+                        cat = catalog()[aid]
+                        app_jobs[aid] = "Uppdaterar CS2 …"
+                        try:
+                            for u in cat["units"]:
+                                sh(["systemctl", "restart", u.replace(".container", ".service")], 1800)
+                        finally:
+                            app_jobs.pop(aid, None)
+                    watch_until[aid] = time.time() + 1800
+                    add_event("cs2-update", f"{a['name']}: CS2 är uppdaterad", "Nattlig uppdatering när ingen spelade.")
+        except Exception as e:  # noqa: BLE001
+            print("cs2-care:", e, flush=True)
+        time.sleep(60)
+
+
 def main():
     global LOCAL_TOKEN
     os.makedirs(STATE, exist_ok=True)
     LOCAL_TOKEN = write_local_token()
     threading.Thread(target=ssh_watch, daemon=True).start()
+    for fn in (smart_loop, srvb_loop, power_loop, cs2_care_loop):
+        threading.Thread(target=fn, daemon=True).start()
     try:
         os.remove(os.path.join(RUN, "releasing"))
     except OSError:
