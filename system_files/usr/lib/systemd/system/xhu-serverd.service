@@ -1,9 +1,12 @@
 [Unit]
 Description=xhu gaming server – webbsida, API och parning
-After=network.target
+After=network.target local-fs.target
 
 [Service]
 ExecStart=/usr/libexec/xhu-serverd
+# Vid omstart: släpp lagret och USB-diskarna innan FUSE-programmen stängs, annars väntar systemd 90 s per disk
+ExecStop=/usr/libexec/xhu-serverd --release
+TimeoutStopSec=60
 RuntimeDirectory=xhu-server
 RuntimeDirectoryMode=0700
 StateDirectory=xhu-server

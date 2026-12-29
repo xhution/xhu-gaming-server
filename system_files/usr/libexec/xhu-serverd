@@ -36,6 +36,7 @@ import shutil
 import socket
 import ssl
 import subprocess
+import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -1239,6 +1240,8 @@ def usb_ids():
 
 def usb_mount(v):
     """Montera en volym i Filer/USB/<namn>. Returnerar (ok, meddelande)."""
+    if os.path.exists(os.path.join(RUN, "releasing")):
+        return (False, "Servern stängs av.")
     if not v["supported"]:
         return False, f"Filsystemet {v['fstype']} stöds inte"
     taken = {os.path.basename(x["mountpoint"]) for d in usb_scan() for x in d["vols"] if x["mounted"]}
@@ -1518,6 +1521,8 @@ def parity_check(c, vols, members, pid):
 
 def pool_mount(exclude=()):
     """Monterar (om) lagret med de diskar som sitter i just nu (utom exclude, t.ex. en disk som matas ut)."""
+    if os.path.exists(os.path.join(RUN, "releasing")):
+        return
     c, vols, data, missing, par = pool_parts()
     want = None
     if c["enabled"]:
@@ -1734,8 +1739,40 @@ def monitor():
         time.sleep(15)
 
 
+def release_all():
+    """Körs när tjänsten stoppas (omstart/avstängning): skriv klart och släpp lagret och USB-diskarna
+    i rätt ordning, så att systemd inte står och väntar på diskar vars FUSE-program redan är dödade."""
+    t0 = time.time()
+    try:
+        open(os.path.join(RUN, "releasing"), "w").close()   # så att inget monteras om medan vi stänger
+    except OSError:
+        pass
+    subprocess.run(["sync"], timeout=60)
+    def mounts():
+        out = []
+        try:
+            for line in open("/proc/self/mounts"):
+                mp = line.split()[1].replace("\\040", " ")
+                if mp == POOL_DIR or mp.startswith(USB_ROOT + "/"):
+                    out.append(mp)
+        except OSError:
+            pass
+        return sorted(set(out), key=lambda m: (m != POOL_DIR, -m.count("/")))
+    for mp in mounts():
+        if DRY:
+            print("DRY: umount", mp, flush=True); continue
+        rc, err = run(["umount", mp], 20)
+        if rc != 0:
+            run(["umount", "-l", mp], 10)   # något håller fortfarande filer öppna – släpp ändå
+    print("Släppte diskarna på %.1f s" % (time.time() - t0), flush=True)
+
+
 def main():
     os.makedirs(STATE, exist_ok=True)
+    try:
+        os.remove(os.path.join(RUN, "releasing"))
+    except OSError:
+        pass
     os.chmod(STATE, 0o700)
     server_id()
     with lock:
@@ -1773,4 +1810,7 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    if sys.argv[1:] == ["--release"]:
+        release_all()
+    else:
+        main()
