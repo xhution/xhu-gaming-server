@@ -789,7 +789,8 @@ def apps_list(host):
         if on and pvid and aid not in app_jobs and not DRY and not os.path.ismount(app_data(aid)):
             state, inner = "väntar", f"Väntar på disken {place_name(pvid)} – sätt i den, så startar appen."
         res.append({"id": aid, "name": a["name"], "desc": a["desc"], "state": state, "job": app_jobs.get(aid),
-                    "status": inner, "progress": prog, "place": pvid, "place_name": place_name(pvid), "data_app": bool(a.get("data")),
+                    "status": inner, "progress": prog, "panel": a["panel"].replace("{host}", host) if a.get("panel") and (st or {}).get("CC_PASSWORD") and on else "",
+                    "place": pvid, "place_name": place_name(pvid), "data_app": bool(a.get("data")),
                     "place_gb": (st or {}).get("_place_gb", 0), "commands": [{"id": c["id"], "label": c["label"]} for c in a.get("commands", [])] if on else [],
                     "open": a.get("open", "").replace("{host}", host), "note": a.get("note", ""),
                     "min_free_gb": a.get("min_free_gb", 0), "settings": settings_out, "installed": installed,
@@ -1037,6 +1038,8 @@ def services_list(host):
         if addr.startswith("steam://connect/"):
             addr = "connect " + addr[len("steam://connect/"):]
         hint = a["job"] or a.get("status") or ""
+        if a.get("panel") and a["state"] == "på" and not hint:
+            hint = "Panel: " + a["panel"]
         if a["id"] == "xmedia" and a["state"] == "på":
             hint = f"Live: http://{host}:8090/live · TV: Media/DLNA"
         if a["id"] == "media" and a["state"] == "på" and not hint:

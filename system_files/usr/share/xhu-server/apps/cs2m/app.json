@@ -4,27 +4,101 @@
   "desc": "Ditt eget CS2 Manager med profiler (AIM, Headshot, USP, Deathmatch, Retake, Practice, Duels, Competitive), CounterStrikeSharp-plugins och kartrotation.",
   "port": 27015,
   "open": "steam://connect/{host}:27015",
-  "ports": ["27015/tcp", "27015/udp", "27020/udp"],
-  "min_free_gb": 65, "steam_log": "state/xhu-steam.log", "steam_unit": "xhu-cs2m-setup",
-  "data": ["home", "state", "manager"],
+  "ports": [
+    "27015/tcp",
+    "27015/udp",
+    "27020/udp",
+    "3000/tcp"
+  ],
+  "min_free_gb": 65,
+  "steam_log": "state/xhu-steam.log",
+  "steam_unit": "xhu-cs2m-setup",
+  "data": [
+    "home",
+    "state",
+    "manager"
+  ],
   "data_owner": 1000,
-  "data_owner_dirs": ["home"],
-  "conflicts": ["cs2"],
+  "data_owner_dirs": [
+    "home"
+  ],
+  "conflicts": [
+    "cs2"
+  ],
   "status_file": "state/xhu-status",
   "note": "Hämtar ditt CS2 Manager från ditt privata repo xhution/xhu-cs2-manager med GitHub-nyckeln nedan, och installerar CS2 (cirka 60 GB, kan ta en timme).",
   "settings": [
-    {"key": "GH_TOKEN", "label": "GitHub-nyckel (läsrätt till xhution/xhu-cs2-manager)", "default": "", "secret": true, "required": true,
-     "help": "GitHub → Settings → Developer settings → Fine-grained tokens → bara repot xhu-cs2-manager, Contents: Read-only. Sparas bara på servern."},
-    {"key": "NAME", "label": "Serverns namn", "default": "xhu gaming"},
-    {"key": "PROFILE", "label": "Profil", "default": "competitive",
-     "choices": {"competitive": "Competitive", "aim": "AIM (XHU AIM Server)", "headshot": "Headshot", "usp": "USP", "deathmatch": "Deathmatch", "retake": "Retake", "practice": "Practice", "duels": "Duels (aim_map 1v1 – man ser bara sin motståndare)", "duels_mirage": "Duels på de_mirage"}},
-    {"key": "MAXP", "label": "Max antal spelare", "default": "16"},
-    {"key": "GSLT", "label": "Steam-token (GSLT) – behövs för att synas på internet", "default": "", "secret": true,
-     "help": "Skapa på steamcommunity.com/dev/managegameservers med App ID 730."}
+    {
+      "key": "GH_TOKEN",
+      "label": "GitHub-nyckel (läsrätt till xhution/xhu-cs2-manager)",
+      "default": "",
+      "secret": true,
+      "required": true,
+      "help": "GitHub → Settings → Developer settings → Fine-grained tokens → bara repot xhu-cs2-manager, Contents: Read-only. Sparas bara på servern."
+    },
+    {
+      "key": "NAME",
+      "label": "Serverns namn",
+      "default": "xhu gaming"
+    },
+    {
+      "key": "CC_PASSWORD",
+      "label": "Lösenord till CS2-panelen (minst 10 tecken)",
+      "default": "",
+      "secret": true,
+      "help": "CS2-panelen är ditt Control Center: status, spelare, kicka/banna, konsol, profiler och topplista. Logga in med användaren admin och det här lösenordet. Tomt = ingen panel."
+    },
+    {
+      "key": "PROFILE",
+      "label": "Profil",
+      "default": "competitive",
+      "choices": {
+        "competitive": "Competitive",
+        "aim": "AIM (XHU AIM Server)",
+        "headshot": "Headshot",
+        "usp": "USP",
+        "deathmatch": "Deathmatch",
+        "retake": "Retake",
+        "practice": "Practice",
+        "duels": "Duels (aim_map 1v1 – man ser bara sin motståndare)",
+        "duels_mirage": "Duels på de_mirage"
+      }
+    },
+    {
+      "key": "MAXP",
+      "label": "Max antal spelare",
+      "default": "16"
+    },
+    {
+      "key": "GSLT",
+      "label": "Steam-token (GSLT) – behövs för att synas på internet",
+      "default": "",
+      "secret": true,
+      "help": "Skapa på steamcommunity.com/dev/managegameservers med App ID 730."
+    }
   ],
   "commands": [
-    {"id": "restart", "label": "Starta om CS2", "args": ["restart"]},
-    {"id": "update", "label": "Uppdatera CS2", "args": ["update"]},
-    {"id": "css", "label": "Installera CounterStrikeSharp", "args": ["css"]}
-  ]
+    {
+      "id": "restart",
+      "label": "Starta om CS2",
+      "args": [
+        "restart"
+      ]
+    },
+    {
+      "id": "update",
+      "label": "Uppdatera CS2",
+      "args": [
+        "update"
+      ]
+    },
+    {
+      "id": "css",
+      "label": "Installera CounterStrikeSharp",
+      "args": [
+        "css"
+      ]
+    }
+  ],
+  "panel": "http://{host}:3000"
 }

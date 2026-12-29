@@ -5,7 +5,7 @@ FROM docker.io/library/ubuntu:24.04
 ENV DEBIAN_FRONTEND=noninteractive
 RUN dpkg --add-architecture i386 && apt-get update && \
     apt-get install -y --no-install-recommends systemd systemd-sysv dbus sudo git ca-certificates curl wget jq unzip tar \
-      lib32gcc-s1 lib32stdc++6 tmux libicu-dev python3 iproute2 && \
+      lib32gcc-s1 lib32stdc++6 tmux libicu-dev python3 iproute2 nodejs && \
     apt-get clean && rm -rf /var/lib/apt/lists/* && \
     (id -u ubuntu >/dev/null 2>&1 && userdel -r ubuntu || true) && \
     useradd -m -u 1000 -s /bin/bash cs2 && \

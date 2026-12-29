@@ -57,3 +57,40 @@ else
   if [ -n "${PROFILE:-}" ] && [ "$PROFILE" != "$cur" ]; then bash "$M" profile "$PROFILE" || true; fi
   say "Klart"
 fi
+
+# ---------- CS2-panelen (ditt Control Center) på port 3000, kopplad till den här servern ----------
+panel() {
+  local CC="$DIR/control-center" D=/var/lib/cs2m/cc
+  systemctl stop cs2cc 2>/dev/null || true
+  if [ -z "${CC_PASSWORD:-}" ] || [ ! -f "$CC/server.js" ]; then
+    systemctl disable cs2cc cs2agent 2>/dev/null || true; systemctl stop cs2agent 2>/dev/null || true; return 0
+  fi
+  mkdir -p "$D"
+  CC_ADDUSER_PW="$CC_PASSWORD" DATA_FILE="$D/db.json" node "$CC/server.js" adduser admin >/dev/null
+  if [ ! -s "$D/agent.key" ]; then
+    (umask 077; DATA_FILE="$D/db.json" node "$CC/server.js" addserver "${NAME:-xhu gaming}" > "$D/agent.key")
+  fi
+  chown -R cs2 "$D"; chmod 700 "$D"
+  cat > /etc/systemd/system/cs2cc.service <<U
+[Unit]
+Description=CS2-panelen (Control Center)
+After=network.target
+[Service]
+User=cs2
+Environment=DATA_FILE=$D/db.json PORT=${CC_PORT:-3000}
+ExecStart=/usr/bin/node $CC/server.js
+Restart=always
+RestartSec=5
+[Install]
+WantedBy=multi-user.target
+U
+  systemctl daemon-reload
+  systemctl enable --now cs2cc
+  python3 "$DIR/linux/agent.py" --url "http://127.0.0.1:${CC_PORT:-3000}" --key "$(cat "$D/agent.key")" --install >/dev/null
+  systemctl restart cs2agent || true
+}
+if [ -n "${CC_PASSWORD:-}" ] && [ "${#CC_PASSWORD}" -lt 10 ]; then
+  say "FEL: lösenordet till CS2-panelen måste vara minst 10 tecken."
+else
+  panel || say "CS2-panelen kunde inte startas – CS2-servern går ändå."
+fi
