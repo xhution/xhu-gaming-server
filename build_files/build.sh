@@ -8,13 +8,23 @@ dnf5 install -y avahi nss-mdns firewalld lm_sensors smartmontools python3 hostna
 
 # delat lager: mergerfs (slår ihop diskar utan formatering) och SnapRAID (valfritt nattligt skydd)
 dnf5 install -y fuse3 snapraid || dnf5 install -y fuse3
-MURL=$(curl -fsSL https://api.github.com/repos/trapexit/mergerfs/releases/latest | python3 -c '
+# GitHubs API svarar ibland tomt (gräns för anrop) – försök några gånger och fall tillbaka på en känd version
+MURL=""
+for i in 1 2 3; do
+  MURL=$(curl -fsSL https://api.github.com/repos/trapexit/mergerfs/releases/latest 2>/dev/null | python3 -c '
 import json, re, sys
-a = [x["browser_download_url"] for x in json.load(sys.stdin)["assets"]]
+try:
+    a = [x["browser_download_url"] for x in json.load(sys.stdin)["assets"]]
+except Exception:
+    a = []
 rpm = sorted([u for u in a if re.search(r"\.fc(\d+)\.x86_64\.rpm$", u) and int(re.search(r"\.fc(\d+)\.", u).group(1)) <= 43],
              key=lambda u: int(re.search(r"\.fc(\d+)\.", u).group(1)))
-print(rpm[-1] if rpm else "")')
-if [ -n "$MURL" ]; then dnf5 install -y "$MURL"; fi
+print(rpm[-1] if rpm else "")') || MURL=""
+  [ -n "$MURL" ] && break
+  sleep 10
+done
+[ -n "$MURL" ] || MURL=https://github.com/trapexit/mergerfs/releases/download/2.42.0/mergerfs-2.42.0-1.fc43.x86_64.rpm
+dnf5 install -y "$MURL"
 command -v mergerfs
 command -v snapraid || echo "VARNING: snapraid saknas – skyddet går inte att slå på"
 
