@@ -61,6 +61,7 @@ async function refresh() {
     w.append(left, el('span', 'muted', `${human(d.free)} ledigt av ${human(d.total)}`)); dk.append(w);
   }
   renderRemote(s.remote);
+  if ($('scr-gui')) { $('scr-gui').className = s.screen === 'gui' ? 'lime' : ''; $('scr-text').className = s.screen === 'text' ? 'lime' : ''; }
   const dv = $('devs'); dv.replaceChildren();
   for (const d of s.devices) {
     const on = Date.now() / 1000 - d.seen < 40;
@@ -613,3 +614,12 @@ function renderCare(j) {
   pb.append(el('p', 'muted', 'Värme: du får en notis om processorn håller över 95 °C i mer än en minut.'));
 }
 setInterval(() => loadCare(false), 20000); setTimeout(() => loadCare(false), 1500);
+
+for (const [id, mode] of [['scr-gui', 'gui'], ['scr-text', 'text']]) {
+  $(id)?.addEventListener('click', async () => {
+    const r = await api('/api/admin', { method: 'POST', body: JSON.stringify({ action: 'screen_set', mode }) });
+    if (!r.ok) { alert(r.j.error || 'Det gick inte'); return; }
+    ctrlMsg(mode === 'text' ? 'Servern visar nu textskärmen, även när den startar.' : 'Servern visar nu den grafiska skärmen, även när den startar.');
+    refresh();
+  });
+}

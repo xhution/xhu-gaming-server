@@ -3,6 +3,8 @@ Description=xhu gaming server – grafisk skärm (helskärm i xhu-stil)
 After=xhu-serverd.service systemd-user-sessions.service plymouth-quit-wait.service
 Wants=xhu-serverd.service
 Conflicts=getty@tty1.service xhu-console@tty1.service
+# valt i mobilen: "Skärmen när servern startar: Text" – då startar textskärmen i stället (xhu-textscreen.service)
+ConditionPathExists=!/var/lib/xhu-server/text-screen
 # går den inte att starta (t.ex. ett grafikkort utan stöd) visas textskärmen i stället
 OnFailure=xhu-console@tty1.service
 StartLimitIntervalSec=120

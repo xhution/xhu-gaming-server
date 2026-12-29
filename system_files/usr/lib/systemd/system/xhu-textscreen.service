@@ -1,0 +1,11 @@
+[Unit]
+Description=xhu gaming server – textskärmen som standard (valt i mobilen)
+After=xhu-serverd.service systemd-user-sessions.service
+ConditionPathExists=/var/lib/xhu-server/text-screen
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/systemctl start --no-block xhu-console@tty1.service
+
+[Install]
+WantedBy=multi-user.target

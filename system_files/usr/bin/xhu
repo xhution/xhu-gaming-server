@@ -201,6 +201,7 @@ HELP = f"""{L}{B}xhu{N} – styr xhu gaming server
   xhu ssh                    vem är ansluten med SSH just nu
   xhu kod                    parningskod för en ny enhet
   xhu uppdatera              sök och installera uppdatering (med förlopp)
+  xhu skärm text|grafisk     vilken skärm servern visar, även när den startar
   xhu omstart | stäng-av     starta om eller stäng av servern
 """
 
@@ -228,6 +229,11 @@ def main(a):
         if input(q + " [j/N] ").strip().lower() in ("j", "ja", "y"):
             api("/api/admin", {"action": act})
             print("OK")
+    elif cmd in ("skärm", "screen"):
+        if len(a) < 2 or a[1] not in ("text", "grafisk", "gui"):
+            sys.exit("xhu skärm text|grafisk   – vilken skärm servern visar, även när den startar")
+        api("/api/admin", {"action": "screen_set", "mode": "text" if a[1] == "text" else "gui"})
+        print(f"{L}OK{N} – servern visar nu {'textskärmen' if a[1] == 'text' else 'den grafiska skärmen'}.")
     elif cmd in ("välkommen", "welcome"):
         welcome()
     else:

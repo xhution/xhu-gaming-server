@@ -1427,6 +1427,7 @@ def status():
                     for d in load_devices()],
         "gamemode": gamemode_state(),
         "remote": ts_status(),
+        "screen": "text" if os.path.exists(os.path.join(STATE, "text-screen")) else "gui",
     }
 
 
@@ -1906,6 +1907,27 @@ class H(BaseHTTPRequestHandler):
                 return self.send(200, ssh_state())
             if act == "ssh_kick":
                 return self.send(200 if ssh_kick(str(data.get("id"))) else 404, ssh_state())
+            if act == "screen_set":     # vilken skärm som visas när servern startar: grafisk eller text
+                mode = "text" if data.get("mode") == "text" else "gui"
+                flag = os.path.join(STATE, "text-screen")
+                if mode == "text":
+                    open(flag, "w").close()
+                else:
+                    try:
+                        os.remove(flag)
+                    except OSError:
+                        pass
+                if not DRY and data.get("now", True):
+                    if mode == "text":
+                        sh(["systemctl", "stop", "xhu-kiosk.service"], 30)
+                        sh(["systemctl", "start", "xhu-console@tty1.service"], 30)
+                    else:
+                        sh(["systemctl", "stop", "xhu-console@tty1.service"], 30)
+                        sh(["systemctl", "reset-failed", "xhu-kiosk.service"], 10)
+                        sh(["systemctl", "start", "--no-block", "xhu-kiosk.service"], 30)
+                    sh(["chvt", "1"], 5)
+                add_event("screen", "Skärmen är ändrad", "Textskärmen" if mode == "text" else "Den grafiska skärmen")
+                return self.send(200, {"screen": mode})
             if act == "paircode":       # en parad enhet kan visa koden, så att nya enheter kan paras även utanför hemmet
                 with lock:
                     c = current_code()
