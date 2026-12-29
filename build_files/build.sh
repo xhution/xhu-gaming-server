@@ -17,9 +17,9 @@ try:
     a = [x["browser_download_url"] for x in json.load(sys.stdin)["assets"]]
 except Exception:
     a = []
-rpm = sorted([u for u in a if re.search(r"\.fc(\d+)\.x86_64\.rpm$", u) and int(re.search(r"\.fc(\d+)\.", u).group(1)) <= 43],
+rpm = sorted([u for u in a if re.search(r"\.fc(\d+)\.x86_64\.rpm$", u) and int(re.search(r"\.fc(\d+)\.", u).group(1)) <= int(sys.argv[1])],
              key=lambda u: int(re.search(r"\.fc(\d+)\.", u).group(1)))
-print(rpm[-1] if rpm else "")') || MURL=""
+print(rpm[-1] if rpm else "")' "$(rpm -E %fedora)") || MURL=""
   [ -n "$MURL" ] && break
   sleep 10
 done
@@ -32,6 +32,15 @@ command -v snapraid || echo "VARNING: snapraid saknas – skyddet går inte att 
 curl -fsSL https://pkgs.tailscale.com/stable/fedora/tailscale.repo -o /etc/yum.repos.d/tailscale.repo
 dnf5 install -y tailscale
 systemctl enable tailscaled.service
+
+# Cloudflare Tunnel (cloudflared) – egen adress som joachimkantola.se utan att öppna routern
+for i in 1 2 3 4 5; do
+  curl -fsSL --retry 3 -o /tmp/cloudflared.rpm \
+    https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-x86_64.rpm && break
+  sleep $((i * 10))
+done
+dnf5 install -y /tmp/cloudflared.rpm
+rm -f /tmp/cloudflared.rpm
 
 # den grafiska skärmen: cage (helskärm, inget skrivbord) + cog (en liten webbläsare)
 for p in cage firefox mesa-dri-drivers google-noto-sans-fonts; do dnf5 install -y "$p" || echo "VARNING: $p saknas – textskärmen används om skärmen inte kan starta"; done

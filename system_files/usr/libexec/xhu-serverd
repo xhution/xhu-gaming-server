@@ -47,9 +47,11 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.9.0"   # höj vid varje ny funktion: 0.9.0 = skötsel, SSH/SFTP i mobilen, fjärråtkomst, val av disk och skärm
+VERSION = "0.10.0"   # höj vid varje ny funktion: 0.10.0 = egen adress via Cloudflare Tunnel
 PORT = int(os.environ.get("XHU_SERVER_PORT", "8484"))
 TLS_PORT = int(os.environ.get("XHU_SERVER_TLS_PORT", "8443"))
+# Cloudflare Tunnel lämnar trafiken här (bara på 127.0.0.1). Den räknas aldrig som serverns egen skärm.
+TUNNEL_PORT = int(os.environ.get("XHU_SERVER_TUNNEL_PORT", "8486"))
 SSH_PORT = int(os.environ.get("XHU_SERVER_SSH_PORT", "22"))
 SFTP_KEYS = os.environ.get("XHU_SERVER_SFTP_KEYS", "/var/lib/xhu-sftp/authorized_keys")
 SHELL_KEYS = os.environ.get("XHU_SERVER_SHELL_KEYS", "/var/lib/xhu-ssh/authorized_keys")   # terminalen (användaren xhu)
@@ -1416,6 +1418,50 @@ def services_list(host):
     return out
 
 
+# ---------- egen adress via Cloudflare Tunnel ----------
+
+TUNNEL_ENV = os.path.join(STATE, "tunnel.env")
+TUNNEL_CONF = os.path.join(STATE, "tunnel.json")
+pair_open = [0.0]      # utifrån (tunneln) går det bara att para strax efter att en parad enhet visat koden
+
+
+def tunnel_status():
+    try:
+        conf = json.load(open(TUNNEL_CONF))
+    except (OSError, ValueError):
+        conf = {}
+    on = os.path.exists(TUNNEL_ENV)
+    active = False
+    if on and not DRY:
+        active = run(["systemctl", "is-active", "xhu-tunnel.service"], 5)[1].strip() == "active"
+    return {"installed": DRY or bool(shutil.which("cloudflared")), "on": on, "active": active or (DRY and on),
+            "host": conf.get("host", ""), "port": TUNNEL_PORT}
+
+
+def tunnel_set(tok, host):
+    tok = re.sub(r"\s", "", str(tok or ""))
+    m = re.search(r"(eyJ[A-Za-z0-9_\-=+/]{40,4000})", tok)     # klistrar man in hela kommandot plockas nyckeln ut
+    if not m:
+        raise ValueError("Det ser inte ut som en tunnelnyckel. Kopiera hela raden från Cloudflare (den börjar med eyJ).")
+    host = re.sub(r"^https?://", "", str(host or "").strip().lower()).strip("/")
+    if host and not re.fullmatch(r"[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+", host):
+        raise ValueError("Ogiltig adress – skriv till exempel server.joachimkantola.se")
+    write_private(TUNNEL_ENV, "TUNNEL_TOKEN=" + m.group(1) + "\n")
+    write_private(TUNNEL_CONF, json.dumps({"host": host}))
+    if not DRY:
+        sh(["systemctl", "restart", "xhu-tunnel.service"], 40)
+
+
+def tunnel_off():
+    for f_ in (TUNNEL_ENV,):
+        try:
+            os.remove(f_)
+        except OSError:
+            pass
+    if not DRY:
+        sh(["systemctl", "stop", "xhu-tunnel.service"], 40)
+
+
 def status():
     return {
         "name": server_name(), "version": VERSION, "kernel": platform.release(), "uptime": uptime(),
@@ -1427,6 +1473,7 @@ def status():
                     for d in load_devices()],
         "gamemode": gamemode_state(),
         "remote": ts_status(),
+        "tunnel": tunnel_status(),
         "screen": "text" if os.path.exists(os.path.join(STATE, "text-screen")) else "gui",
     }
 
@@ -1436,6 +1483,16 @@ def status():
 class H(BaseHTTPRequestHandler):
     server_version = "xhu-server"
     sys_version = ""
+    via_tunnel = False
+
+    def is_local(self):
+        """Serverns egen skärm – aldrig trafik som kommer in genom tunneln."""
+        return not self.via_tunnel and self.client_address[0] in ("127.0.0.1", "::1")
+
+    def peer(self):
+        if self.via_tunnel:
+            return (self.headers.get("Cf-Connecting-IP") or "tunnel").strip()[:64]
+        return self.client_address[0]
 
     def log_message(self, fmt, *args):  # tyst i journalen förutom fel
         pass
@@ -1672,7 +1729,7 @@ class H(BaseHTTPRequestHandler):
             return self.send(200, ssh_state())
         if path == "/api/remote/qr":
             # QR-koden för Tailscale-inloggningen: på serverns egen skärm, och för parade enheter
-            if self.client_address[0] not in ("127.0.0.1", "::1") and not find_device(self.token()):
+            if not self.is_local() and not find_device(self.token()):
                 return self.send(401, {"error": "inte parad"})
             svg = qr_svg(ts_status().get("auth_url"))
             if not svg:
@@ -1680,7 +1737,7 @@ class H(BaseHTTPRequestHandler):
             return self.send(200, ctype="image/svg+xml", body=svg)
         if path == "/api/kiosk":
             # bara för serverns egen skärm (samma dator) – visar koden som ändå står på skärmen
-            if self.client_address[0] not in ("127.0.0.1", "::1"):
+            if not self.is_local():
                 return self.send(403, {"error": "bara på servern själv"})
             with lock:
                 c = current_code()
@@ -1738,10 +1795,12 @@ class H(BaseHTTPRequestHandler):
             data = self.body()
         except ValueError:
             return self.send(413, {"error": "för stor"})
-        ip = self.client_address[0]
+        ip = self.peer()
         if path.startswith("/api/term/") or path.startswith("/api/files/"):
             return self.web_post(path, data, ip)
         if path == "/api/pair":
+            if self.via_tunnel and now() > pair_open[0]:
+                return self.send(403, {"error": "Utanför hemmet: tryck först på Para ihop en ny enhet i en enhet som redan är parad, och skriv koden den visar."})
             with lock:
                 t = now()
                 if t < locked_until[0]:
@@ -1932,7 +1991,19 @@ class H(BaseHTTPRequestHandler):
                 with lock:
                     c = current_code()
                     left = int(code["until"] - now())
+                pair_open[0] = now() + 600
                 return self.send(200, {"code": c, "left": left})
+            if act == "tunnel_set":
+                try:
+                    tunnel_set(data.get("token"), data.get("host"))
+                except ValueError as e:
+                    return self.send(400, {"error": str(e)})
+                add_event("remote", "Egen adress är på", tunnel_status()["host"] or "Cloudflare Tunnel startar.")
+                return self.send(200, tunnel_status())
+            if act == "tunnel_off":
+                tunnel_off()
+                add_event("remote", "Egen adress är av", "Servern nås inte längre via Cloudflare.")
+                return self.send(200, tunnel_status())
             if act in ("remote_on", "remote_off", "remote_logout"):
                 if DRY:
                     return self.send(200, {"ok": True})
@@ -3790,6 +3861,11 @@ def main():
     threading.Thread(target=usb_watch, daemon=True).start()
     threading.Thread(target=pool_loop, daemon=True).start()
     add_event("boot", "Servern har startat", f"{server_name()} är igång.")
+    class HT(H):
+        via_tunnel = True
+    tun = ThreadingHTTPServer(("127.0.0.1", TUNNEL_PORT), HT)
+    tun.daemon_threads = True
+    threading.Thread(target=tun.serve_forever, daemon=True).start()
     srv = ThreadingHTTPServer(("", PORT), H)
     srv.daemon_threads = True
     print(f"xhu-serverd {VERSION} lyssnar på port {PORT}", flush=True)

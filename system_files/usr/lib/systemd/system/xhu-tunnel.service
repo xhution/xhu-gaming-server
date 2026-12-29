@@ -1,0 +1,21 @@
+[Unit]
+Description=xhu gaming server – egen adress via Cloudflare Tunnel
+Documentation=https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/
+After=network-online.target xhu-serverd.service
+Wants=network-online.target
+# startar bara när en tunnelnyckel har sparats i serverappen
+ConditionPathExists=/var/lib/xhu-server/tunnel.env
+
+[Service]
+EnvironmentFile=/var/lib/xhu-server/tunnel.env
+ExecStart=/usr/bin/cloudflared --no-autoupdate tunnel run
+Restart=always
+RestartSec=10
+DynamicUser=yes
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

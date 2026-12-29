@@ -1,5 +1,5 @@
 # xhu gaming server – bygger på Fedora bootc (server, inget skrivbord)
-ARG BASE_IMAGE=quay.io/fedora/fedora-bootc:43
+ARG BASE_IMAGE=quay.io/fedora/fedora-bootc:44
 ARG VARIANT=
 
 FROM scratch AS ctx

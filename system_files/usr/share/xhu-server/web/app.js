@@ -61,6 +61,7 @@ async function refresh() {
     w.append(left, el('span', 'muted', `${human(d.free)} ledigt av ${human(d.total)}`)); dk.append(w);
   }
   renderRemote(s.remote);
+  renderTunnel(s.tunnel);
   if ($('scr-gui')) { $('scr-gui').className = s.screen === 'gui' ? 'lime' : ''; $('scr-text').className = s.screen === 'text' ? 'lime' : ''; }
   const dv = $('devs'); dv.replaceChildren();
   for (const d of s.devices) {
@@ -441,6 +442,31 @@ function renderRemote(r) {
     b('Slå på fjärråtkomst', 'lime', () => go('remote_on', 'Startar Tailscale …'));
   }
   box.append(btns);
+}
+// ---------- egen adress (Cloudflare Tunnel) ----------
+let tunBusy = false;
+function renderTunnel(t) {
+  const box = $('tunnel'); if (!box || tunBusy || box.contains(document.activeElement)) return;
+  box.replaceChildren();
+  if (!t || !t.installed) { box.append(el('p', 'muted', 'Uppdatera servern för att få en egen adress.')); return; }
+  const go = async (body, msg) => { tunBusy = true; box.append(el('p', 'muted', msg));
+    const q = await api('/api/admin', { method: 'POST', body: JSON.stringify(body) }); tunBusy = false;
+    if (!q.ok) alert(q.j.error || 'Det gick inte'); setTimeout(refresh, 2500); };
+  if (t.on) {
+    const url = t.host ? 'https://' + t.host : '';
+    const p = el('p', null, t.active ? '🌐 På – ' : '⏳ Startar – ');
+    if (url) { const a = el('a', null, url); a.href = url; p.append(a); } else p.append('adressen du valde i Cloudflare');
+    box.append(p);
+    box.append(el('p', 'muted', 'Fungerar i vilken webbläsare som helst, utan app. Utanför hemmet parar du en ny enhet genom att först trycka på Para ihop en ny enhet i en enhet som redan är parad.'));
+    const btns = el('div', 'ctrl'); const x = el('button', '', 'Stäng av'); x.addEventListener('click', () => go({ action: 'tunnel_off' }, 'Stänger av …')); btns.append(x); box.append(btns);
+    return;
+  }
+  box.append(el('p', 'muted', 'Nå servern på din egen adress, till exempel https://server.joachimkantola.se – utan app i mobilen. Gör en gång i Cloudflare: Zero Trust → Networks → Tunnels → Create a tunnel (Cloudflared). Under Public hostname väljer du din adress och skriver Service: HTTP och URL: localhost:' + t.port + '. Kopiera sedan raden med nyckeln (börjar med eyJ) och klistra in den här.'));
+  const host = el('input'); host.placeholder = 'server.joachimkantola.se'; host.autocapitalize = 'off';
+  const tok = el('input'); tok.type = 'password'; tok.placeholder = 'Tunnelnyckel från Cloudflare'; tok.autocomplete = 'off';
+  const btns = el('div', 'ctrl'); const x = el('button', 'lime', 'Slå på');
+  x.addEventListener('click', () => go({ action: 'tunnel_set', host: host.value, token: tok.value }, 'Startar tunneln …'));
+  btns.append(x); box.append(host, tok, btns);
 }
 $('newdev')?.addEventListener('click', async () => {
   const r = await api('/api/admin', { method: 'POST', body: JSON.stringify({ action: 'paircode' }) });
