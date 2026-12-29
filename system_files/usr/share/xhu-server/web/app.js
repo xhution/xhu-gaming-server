@@ -161,19 +161,52 @@ $('rename').addEventListener('click', async () => {
   const n = $('newname').value.trim(); if (!n) return;
   const r = await admin('rename', { name: n }); if (r.ok) { $('newname').value = ''; ctrlMsg('Servern heter nu ' + r.j.name); refresh(); }
 });
+function fmtEta(sec) {
+  if (sec == null) return '';
+  if (sec < 60) return 'under en minut kvar';
+  const m = Math.round(sec / 60); return m < 60 ? `cirka ${m} min kvar` : `cirka ${Math.floor(m / 60)} h ${m % 60} min kvar`;
+}
+const updWatch = { on: false, ver: '', down: 0 };
+function showProg(p) {
+  const box = $('updp');
+  if (!p || (!p.active && !p.error && !updWatch.on)) { box.hidden = true; return; }
+  box.hidden = false;
+  $('updph').textContent = p.error ? 'Uppdateringen misslyckades' : p.phase || 'Förbereder';
+  $('updpct').textContent = p.error ? '' : (p.pct || 0) + ' %';
+  const b = $('updbar'); b.style.width = (p.error ? 100 : p.pct || 2) + '%';
+  b.className = p.error ? 'hot' : p.active ? 'work' : '';
+  $('updd').textContent = p.error || [p.detail, fmtEta(p.eta)].filter(Boolean).join(' · ');
+}
 async function checkUpdate(force) {
-  const r = await api('/api/update' + (force ? '?refresh=1' : ''));
-  if (!r.ok) return;
-  const u = r.j; const b = $('updbtn');
-  $('updv').textContent = (u.version ? 'Version ' + u.version + (u.date ? ' · ' + u.date : '') + ' · ' : '') + (u.running ? 'Kontrollerar …' : u.text);
-  if (u.available) { $('updt').textContent = 'Uppdatering finns'; b.textContent = 'Uppdatera'; b.className = 'lime'; b.dataset.mode = 'apply'; }
+  let r;
+  try { r = await api('/api/update' + (force ? '?refresh=1' : '')); } catch { r = { ok: false }; }
+  if (!r.ok) {
+    if (updWatch.on) {   // servern startar om
+      updWatch.down++;
+      showProg({ active: true, phase: 'Startar om', pct: 100, detail: updWatch.down > 60 ? 'Det dröjer – titta på serverns skärm.' : 'Servern kommer tillbaka om en stund …' });
+      setTimeout(() => checkUpdate(false), 3000);
+    }
+    return;
+  }
+  const u = r.j; const b = $('updbtn'); const p = u.progress || {};
+  if (updWatch.on && updWatch.down && !p.active) {   // tillbaka efter omstart
+    updWatch.on = false; updWatch.down = 0;
+    showProg({ active: false, phase: 'Klart!', pct: 100, detail: 'Servern kör nu version ' + (u.version || 'senaste') + '.' });
+    ctrlMsg('Servern är uppdaterad.'); setTimeout(() => { $('updp').hidden = true; }, 15000);
+  } else showProg(p);
+  if (p.active) updWatch.on = true;
+  $('updv').textContent = (u.version ? 'Version ' + u.version + (u.date ? ' · ' + u.date : '') + ' · ' : '') + (p.active ? 'Stäng inte av servern' : u.running ? 'Kontrollerar …' : u.text);
+  b.disabled = !!p.active;
+  if (p.active) { $('updt').textContent = 'Uppdaterar …'; b.textContent = 'Uppdaterar'; b.className = ''; b.dataset.mode = 'busy'; }
+  else if (u.available) { $('updt').textContent = 'Uppdatering finns'; b.textContent = 'Uppdatera'; b.className = 'lime'; b.dataset.mode = 'apply'; }
   else { $('updt').textContent = 'Uppdateringar'; b.textContent = 'Sök'; b.className = ''; b.dataset.mode = 'check'; }
-  if (u.running) setTimeout(() => checkUpdate(false), 4000);
+  if (p.active || updWatch.on) setTimeout(() => checkUpdate(false), 2000);
+  else if (u.running) setTimeout(() => checkUpdate(false), 4000);
 }
 $('updbtn').addEventListener('click', async () => {
   if ($('updbtn').dataset.mode === 'apply') {
     if (!confirm('Uppdatera servern nu? Den startar om av sig själv när den är klar.')) return;
-    const r = await admin('update'); if (r.ok) ctrlMsg('Uppdaterar … servern startar om när den är klar.');
+    const r = await admin('update'); if (r.ok) { updWatch.on = true; showProg({ active: true, phase: 'Förbereder', pct: 0 }); setTimeout(() => checkUpdate(false), 1000); }
   } else { $('updv').textContent = 'Kontrollerar …'; await checkUpdate(true); }
 });
 $('reboot').addEventListener('click', async () => { if (confirm('Starta om servern?')) { const r = await admin('reboot'); if (r.ok) ctrlMsg('Startar om … tillbaka om en minut.'); } });
@@ -186,6 +219,7 @@ $('logout').addEventListener('click', async () => {
 
 api('/api/info').then((r) => { $('ver').textContent = r.j.version || ''; }).catch(() => {});
 refresh(); setInterval(refresh, 5000); setTimeout(() => token && checkUpdate(false), 800);
+setInterval(() => { if (token && !updWatch.on) checkUpdate(false); }, 6000);   // visar även uppdateringar som startats från en annan enhet
 setTimeout(loadApps, 600); setInterval(loadApps, 4000);
 
 // ---------- USB-diskar ----------

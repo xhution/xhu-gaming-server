@@ -52,3 +52,14 @@ kbd{font:700 .8vw Inter,sans-serif;color:#eee;background:#1a1a1a;border:1px soli
 .svc .addr2.dim{color:var(--muted)}
 .row2 .card{overflow:hidden;min-height:0}
 .devsub{color:var(--muted);font-size:.85vw;margin:-.3vw 0 .5vw 1.3vw}
+#upd{position:fixed;inset:0;background:rgba(5,5,5,.92);display:flex;align-items:center;justify-content:center;z-index:5}
+#upd[hidden]{display:none}
+.ucard{width:46vw;background:var(--card);border:1px solid var(--line);border-radius:1.4vw;padding:2.6vw 3vw;text-align:center}
+.ulogo{width:5vw;margin-bottom:1vw}
+.upct{font-size:6vw;font-weight:900;color:var(--lime);font-variant-numeric:tabular-nums;margin:.6vw 0}
+.ubar{height:1vw;margin:0 0 1.2vw}
+.ubar i{background:linear-gradient(90deg,var(--lime) 0%,#e6ff8a 50%,var(--lime) 100%);background-size:200% 100%;animation:xhuflow 1.6s linear infinite}
+.ubar i.hot{background:#ff5c5c;animation:none}
+@keyframes xhuflow{from{background-position:200% 0}to{background-position:0 0}}
+.uph{font-size:1.7vw;font-weight:800;margin-bottom:.4vw}
+.unote{margin-top:1.4vw;font-size:.95vw}

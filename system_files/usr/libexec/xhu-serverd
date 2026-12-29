@@ -253,11 +253,105 @@ def check_update():
         update_state["running"] = False
 
 
+upd_prog = {"active": False, "phase": "", "pct": 0, "detail": "", "started": 0, "eta": None, "error": ""}
+PHASES = {"pulling": ("Hämtar", 0, 80), "importing": ("Packar upp", 80, 92), "staging": ("Installerar", 92, 99)}
+
+
+def _upd_event(ev, speed):
+    """Gör om en rad från bootc --progress-fd till fas, procent, text och tid kvar."""
+    t = ev.get("type")
+    if t not in ("ProgressBytes", "ProgressSteps"):
+        return
+    name, lo, hi = PHASES.get(ev.get("task", ""), (ev.get("description") or "Arbetar", 92, 99))
+    frac, detail = None, ""
+    if t == "ProgressBytes" and ev.get("bytesTotal"):
+        done, tot = ev.get("bytes", 0), ev["bytesTotal"]
+        frac = done / tot
+        now_t = time.time()
+        if speed["t"] and now_t - speed["t"] >= 2:
+            rate = (done - speed["b"]) / (now_t - speed["t"])
+            if rate > 0:
+                speed["rate"] = rate if not speed["rate"] else 0.7 * speed["rate"] + 0.3 * rate
+            speed["t"], speed["b"] = now_t, done
+        elif not speed["t"]:
+            speed["t"], speed["b"] = now_t, done
+        detail = f"{human_size(done)} av {human_size(tot)}"
+        if speed["rate"]:
+            detail += f" · {human_size(speed['rate'])}/s"
+            upd_prog["eta"] = int((tot - done) / speed["rate"])
+    elif ev.get("stepsTotal"):
+        frac = ev.get("steps", 0) / ev["stepsTotal"]
+        detail = f"steg {ev.get('steps', 0)} av {ev['stepsTotal']}"
+        upd_prog["eta"] = None
+    if frac is not None:
+        pct = int(lo + (hi - lo) * min(1.0, max(0.0, frac)))
+        upd_prog["pct"] = max(upd_prog["pct"], pct)
+    upd_prog.update(phase=name, detail=detail)
+
+
 def apply_update():
-    add_event("update", "Servern uppdateras", "Den startar om av sig själv när uppdateringen är klar (några minuter).")
-    rc, out = run(["bootc", "upgrade", "--apply"], 3600)
-    if rc != 0:
-        add_event("warn", "Uppdateringen misslyckades", (out.splitlines() or [""])[-1][:200])
+    if upd_prog["active"]:
+        return
+    upd_prog.update(active=True, phase="Förbereder", pct=0, detail="", started=int(now()), eta=None, error="")
+    update_state.update(text="Uppdaterar …")
+    add_event("update", "Servern uppdateras", "Följ förloppet på skärmen, i mobilen eller i xhu Server på speldatorn.")
+    out = ""
+    try:
+        if DRY:
+            # för att prova sidorna utan riktig uppdatering
+            tot = 2_400_000_000
+            for i in range(0, 41):
+                _upd_event({"type": "ProgressBytes", "task": "pulling", "bytes": tot * i // 40, "bytesTotal": tot}, _dry_speed)
+                time.sleep(0.5)
+            for task in ("importing", "staging"):
+                for i in range(0, 6):
+                    _upd_event({"type": "ProgressSteps", "task": task, "steps": i, "stepsTotal": 5}, _dry_speed)
+                    time.sleep(0.4)
+            rc = 0
+        else:
+            rfd, wfd = os.pipe()
+            speed = {"t": 0, "b": 0, "rate": 0}
+            def reader():
+                with os.fdopen(rfd, "r", errors="replace") as f:
+                    for line in f:
+                        try:
+                            _upd_event(json.loads(line), speed)
+                        except (ValueError, AttributeError):
+                            pass
+            th = threading.Thread(target=reader, daemon=True)
+            try:
+                pr = subprocess.Popen(["bootc", "upgrade", "--progress-fd", str(wfd)], stdout=subprocess.PIPE,
+                                      stderr=subprocess.STDOUT, text=True, pass_fds=(wfd,))
+            finally:
+                os.close(wfd)
+            th.start()
+            out = pr.communicate(timeout=3600)[0] or ""
+            th.join(5)
+            rc = pr.returncode
+            if rc != 0 and "progress-fd" in out:   # äldre bootc utan förlopp
+                upd_prog.update(phase="Hämtar", detail="utan procent – det kan ta några minuter")
+                rc, out = run(["bootc", "upgrade"], 3600)
+        if rc != 0:
+            raise RuntimeError((out.strip().splitlines() or ["okänt fel"])[-1][:200])
+        if "no changes" in out.lower() or "no update" in out.lower():
+            upd_prog.update(active=False, phase="Redan senaste versionen", pct=100, detail="", eta=None)
+            update_state.update(available=False, text="Senaste versionen")
+            return
+        upd_prog.update(phase="Klar – startar om", pct=100, detail="Tillbaka om en minut eller två.", eta=None)
+        update_state.update(available=False, text="Uppdaterad – startar om")
+        add_event("update", "Uppdateringen är klar", "Servern startar om nu.")
+        if DRY:
+            print("DRY: systemctl reboot", flush=True)
+            upd_prog["active"] = False
+            return
+        time.sleep(3)   # så att sidorna hinner visa 100 %
+        subprocess.run(["systemctl", "reboot"])
+    except Exception as e:   # noqa: BLE001 – visa felet för användaren
+        upd_prog.update(active=False, phase="Uppdateringen misslyckades", error=str(e), eta=None)
+        add_event("warn", "Uppdateringen misslyckades", str(e))
+
+
+_dry_speed = {"t": 0, "b": 0, "rate": 0}
 
 
 def power(action):
@@ -886,6 +980,7 @@ class H(BaseHTTPRequestHandler):
             st["events"] = list(events)[-6:]
             st["hostname"] = socket.gethostname()
             st["services"] = services_list((ips() or ["127.0.0.1"])[0])
+            st["update"] = upd_prog
             return self.send(200, st)
         if path == "/api/apps":
             if not find_device(self.token()):
@@ -905,9 +1000,9 @@ class H(BaseHTTPRequestHandler):
         if path == "/api/update":
             if not find_device(self.token()):
                 return self.send(401, {"error": "inte parad"})
-            if now() - update_state["checked"] > 3600 or "refresh" in self.path:
+            if not upd_prog["active"] and (now() - update_state["checked"] > 3600 or "refresh" in self.path):
                 threading.Thread(target=check_update, daemon=True).start()
-            return self.send(200, {**update_state, **booted_version()})
+            return self.send(200, {**update_state, **booted_version(), "progress": upd_prog})
         if path == "/api/events":
             if not find_device(self.token()):
                 return self.send(401, {"error": "inte parad"})

@@ -21,6 +21,18 @@ async function tick() {
   let s;
   try { const r = await fetch('/api/kiosk', { cache: 'no-store' }); s = await r.json(); } catch { return; }
   $('name').textContent = s.name;
+  const u = s.update || {};
+  const showU = u.active || (u.error && Date.now() / 1000 - (u.started || 0) < 1800);
+  $('upd').hidden = !showU;
+  if (showU) {
+    wake();
+    $('upct').textContent = u.error ? '!' : (u.pct || 0) + ' %';
+    $('ubar').style.width = (u.error ? 100 : u.pct || 2) + '%'; $('ubar').className = u.error ? 'hot' : '';
+    $('uph').textContent = u.error ? 'Uppdateringen misslyckades' : u.phase || 'Förbereder';
+    let eta = '';
+    if (u.eta != null) eta = u.eta < 60 ? 'under en minut kvar' : `cirka ${Math.round(u.eta / 60)} min kvar`;
+    $('udet').textContent = u.error || [u.detail, eta].filter(Boolean).join(' · ');
+  }
   $('addr').textContent = s.ips && s.ips.length ? `http://${s.ips[0]}:8484` : 'Inte ansluten – koppla in nätverkskabeln';
   $('host').textContent = `eller http://${s.hostname}.local:8484`;
   $('code').textContent = s.code.slice(0, 3) + ' ' + s.code.slice(3);

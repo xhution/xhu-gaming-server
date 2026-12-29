@@ -62,3 +62,11 @@ button.lime{background:var(--lime);color:#000;border:0}
 .job{color:#ffd666;font-size:13px;margin:0 0 8px}
 .check{display:flex;align-items:center;gap:6px;font-size:14px;margin:8px 0;color:#ddd}
 .check input{width:auto;accent-color:var(--lime)}
+.updp{margin-top:10px}
+.updh{display:flex;justify-content:space-between;font-size:14px}
+.updh #updpct{color:var(--lime);font-variant-numeric:tabular-nums}
+.bar.big{height:12px;border-radius:6px}
+.bar.big i{border-radius:6px}
+.bar i.work{background:linear-gradient(90deg,var(--lime) 0%,#e6ff8a 50%,var(--lime) 100%);background-size:200% 100%;animation:xhuflow 1.6s linear infinite}
+@keyframes xhuflow{from{background-position:200% 0}to{background-position:0 0}}
+button:disabled{opacity:.55;cursor:default}
