@@ -424,6 +424,13 @@ function renderRemote(r) {
     box.append(el('p', 'muted', 'Har du inget konto skapar du ett gratis, till exempel med ditt Apple- eller Google-konto. Sidan uppdateras av sig själv när det är klart.'));
   } else if (r.state === 'startar' || r.state === 'logga in') {
     box.append(el('p', 'muted', 'Startar Tailscale … länken för att logga in kommer om några sekunder.'));
+    if (r.waited > 25) {
+      box.append(el('p', null, 'Det dröjer. Gör så här i stället: tryck Ctrl+Alt+F3 vid servern, logga in som xhu och skriv:'));
+      box.append(el('p', 'mono', 'sudo tailscale up --qr'));
+      box.append(el('p', 'muted', 'En QR-kod visas på serverns skärm – skanna den med kameran i iPhonen och logga in.'));
+      if (r.out) box.append(el('p', 'muted', 'Tailscale säger: ' + r.out.trim().split('\n').slice(-2).join(' ')));
+      b('Försök igen', '', () => go('remote_on', 'Startar Tailscale …'));
+    }
   } else {
     box.append(el('p', 'muted', 'Av. Slå på för att nå servern från mobilen och speldatorn även utanför hemmet – krypterat via Tailscale, utan att öppna något i routern.'));
     if (r.error) box.append(el('p', 'err', r.error));

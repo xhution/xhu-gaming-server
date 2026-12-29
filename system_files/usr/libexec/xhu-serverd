@@ -1250,7 +1250,7 @@ LOCAL_TOKEN = None
 
 
 # ---------- fjärråtkomst (Tailscale) ----------
-remote_job = {"running": False, "auth_url": "", "error": ""}
+remote_job = {"running": False, "auth_url": "", "error": "", "out": "", "started": 0}
 _ts_cache = [0, None]
 
 
@@ -1258,7 +1258,8 @@ def ts_status(fresh=False):
     """Läget för Tailscale: av / logga in / på, med adresser."""
     if not fresh and _ts_cache[1] is not None and time.time() - _ts_cache[0] < 5:
         return _ts_cache[1]
-    out = {"installed": bool(shutil.which("tailscale")), "state": "av", "ip": "", "dns": "", "auth_url": "", "error": remote_job["error"]}
+    out = {"installed": bool(shutil.which("tailscale")), "state": "av", "ip": "", "dns": "", "auth_url": "", "error": remote_job["error"],
+           "out": remote_job["out"][-300:], "waited": int(now() - remote_job["started"]) if remote_job["running"] else 0}
     if DRY:
         out.update(installed=True, state="på", ip="100.101.102.103", dns="xhu-gaming-server.tail1234.ts.net")
     elif out["installed"]:
@@ -1286,19 +1287,22 @@ def remote_on():
     """tailscale up i bakgrunden – svarar med inloggningslänken när den kommer."""
     if remote_job["running"]:
         return
-    remote_job.update(running=True, auth_url="", error="")
+    remote_job.update(running=True, auth_url="", error="", out="", started=int(now()))
     def work():
         try:
             sh(["systemctl", "enable", "--now", "tailscaled.service"], 30)
             pr = subprocess.Popen(["tailscale", "up", "--hostname=" + re.sub(r"[^a-z0-9-]", "-", socket.gethostname().lower())[:40],
                                    "--accept-dns=false", "--timeout=15m"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
             for line in pr.stdout:
+                remote_job["out"] = (remote_job["out"] + line)[-2000:]
                 m = re.search(r"https://login\.tailscale\.com/\S+", line)
                 if m:
                     remote_job["auth_url"] = m.group(0)
+                    _ts_cache[0] = 0
             rc = pr.wait()
             if rc != 0 and not ts_status(True)["state"] == "på":
-                remote_job["error"] = "Inloggningen blev inte klar – försök igen."
+                last = [l for l in remote_job["out"].splitlines() if l.strip()][-1:] or ["okänt fel"]
+                remote_job["error"] = "Inloggningen blev inte klar: " + last[0][:160]
             elif rc == 0:
                 add_event("remote", "Fjärråtkomst är på", "Servern nås nu via Tailscale, även utanför hemmet.")
         except Exception as e:   # noqa: BLE001
