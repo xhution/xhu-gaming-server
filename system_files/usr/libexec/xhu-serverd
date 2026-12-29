@@ -47,7 +47,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.11.0"   # höj vid varje ny funktion: 0.11.0 = en CS2-server (CS2 Manager) med RCON- och serverlösenord
+VERSION = "0.12.0"   # höj vid varje ny funktion: 0.12.0 = Full behörighet i terminalen (sudo utan lösenord, root-terminal)
 PORT = int(os.environ.get("XHU_SERVER_PORT", "8484"))
 TLS_PORT = int(os.environ.get("XHU_SERVER_TLS_PORT", "8443"))
 # Cloudflare Tunnel lämnar trafiken här (bara på 127.0.0.1). Den räknas aldrig som serverns egen skärm.
@@ -195,7 +195,34 @@ def ssh_conf():
         c = json.load(open(os.path.join(STATE, "ssh.json")))
     except (OSError, ValueError):
         c = {}
-    return {"sftp": c.get("sftp", True), "shell": c.get("shell", False)}
+    return {"sftp": c.get("sftp", True), "shell": c.get("shell", False), "admin": c.get("admin", False)}
+
+
+SUDO_FULL = "/etc/sudoers.d/90-xhu-full"
+
+
+def admin_apply(on):
+    """Full behörighet: xhu får sudo utan lösenord (i terminalen i mobilen och med SSH)."""
+    if DRY:
+        return True
+    if not on:
+        try:
+            os.remove(SUDO_FULL)
+        except OSError:
+            pass
+        return True
+    tmp = SUDO_FULL + ".tmp"
+    try:
+        with open(tmp, "w") as f:
+            f.write(f"# skapad av xhu gaming server – Full behörighet under SSH och SFTP\n{SHELL_USER} ALL=(ALL) NOPASSWD: ALL\n")
+        os.chmod(tmp, 0o440)
+        if run(["visudo", "-cf", tmp], 10)[0] != 0:
+            os.remove(tmp)
+            return False
+        os.replace(tmp, SUDO_FULL)
+        return True
+    except OSError:
+        return False
 
 
 def ssh_conf_save(c):
@@ -1615,7 +1642,11 @@ class H(BaseHTTPRequestHandler):
                 return self.send(403, {"error": why})
             if sum(1 for t in terms.values() if t["alive"] and t["dev"] == d["id"]) >= 4:
                 return self.send(429, {"error": "Du har redan fyra terminaler öppna."})
-            return self.send(200, {"id": term_open(d, ip, data.get("cols", 80), data.get("rows", 24))})
+            # Full behörighet: rot direkt – men aldrig genom den egna adressen (Cloudflare), bara hemma och via Tailscale
+            root = bool(data.get("root")) and ssh_conf()["admin"] and not self.via_tunnel
+            if root:
+                add_event("ssh", f"{d['name']} öppnade en root-terminal", "Full behörighet.")
+            return self.send(200, {"id": term_open(d, ip, data.get("cols", 80), data.get("rows", 24), root), "root": root})
         if path.startswith("/api/term/"):
             t = term_get(d, data.get("id"))
             if not t or not t["alive"]:
@@ -1921,9 +1952,13 @@ class H(BaseHTTPRequestHandler):
                 return self.send(200 if ok else 400, {"message": msg, **({} if ok else {"error": msg})})
             if act == "ssh_set":        # slå på/av filer (SFTP) och terminalen (SSH)
                 c = ssh_conf()
-                for k_ in ("sftp", "shell"):
+                for k_ in ("sftp", "shell", "admin"):
                     if k_ in data:
                         c[k_] = bool(data[k_])
+                if "admin" in data and self.via_tunnel:
+                    return self.send(403, {"error": "Full behörighet kan bara slås på hemma eller via Tailscale, inte via den egna adressen."})
+                if "admin" in data and not admin_apply(c["admin"]):
+                    return self.send(500, {"error": "Kunde inte ändra sudo-inställningen."})
                 ssh_conf_save(c)
                 with lock:
                     write_sftp_keys()
@@ -1937,7 +1972,8 @@ class H(BaseHTTPRequestHandler):
                     for x in ssh_live():
                         if x["kind"] == "filer":
                             ssh_kick(x["id"])
-                add_event("ssh", "SSH-inställningar ändrade", f"Filer: {'på' if c['sftp'] else 'av'} · Terminal: {'på' if c['shell'] else 'av'}")
+                add_event("ssh", "SSH-inställningar ändrade", f"Filer: {'på' if c['sftp'] else 'av'} · Terminal: {'på' if c['shell'] else 'av'}"
+                          f" · Full behörighet: {'på' if c['admin'] else 'av'}")
                 return self.send(200, ssh_state())
             if act == "ssh_device":     # får en parad enhet använda terminalen?
                 with lock:
@@ -3621,7 +3657,7 @@ def term_allowed(d):
     return True, ""
 
 
-def term_open(d, ip, cols, rows):
+def term_open(d, ip, cols, rows, root=False):
     with lock:
         term_seq[0] += 1
         tid = term_seq[0]
@@ -3632,7 +3668,7 @@ def term_open(d, ip, cols, rows):
         try:
             if DRY:      # provkörning utan användaren xhu
                 os.execvpe("bash", ["bash", "-i"], {**env, "PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "HOME": "/tmp", "PS1": "xhu $ "})
-            os.execvpe("runuser", ["runuser", "-l", SHELL_USER, "-w", "SSH_CONNECTION,XHU_WEB_TERM,LANG"],
+            os.execvpe("runuser", ["runuser", "-l", "root" if root else SHELL_USER, "-w", "SSH_CONNECTION,XHU_WEB_TERM,LANG"],
                        {**env, "PATH": "/usr/sbin:/usr/bin:/sbin:/bin"})
         finally:
             os._exit(127)
@@ -3640,7 +3676,8 @@ def term_open(d, ip, cols, rows):
     t = {"id": tid, "pid": pid, "fd": fd, "buf": bytearray(), "seq": 0, "dev": d["id"], "name": d["name"], "ip": ip,
          "last": time.time(), "alive": True, "cond": threading.Condition(), "since": int(now())}
     terms[tid] = t
-    ssh_sessions[(ip, port)] = {"user": SHELL_USER, "device": d["name"], "kind": "terminal (webb)", "since": int(now()),
+    ssh_sessions[(ip, port)] = {"user": "root" if root else SHELL_USER, "device": d["name"],
+                                "kind": "terminal (webb, root)" if root else "terminal (webb)", "since": int(now()),
                                 "last_cmd": "", "ip": ip, "port": port, "web": tid}
 
     def reader():

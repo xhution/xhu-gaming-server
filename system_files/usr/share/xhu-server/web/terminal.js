@@ -48,7 +48,7 @@ async function poll() {
 }
 async function start() {
   if (!token) { msg('Den här enheten är inte parad. Gå tillbaka och para ihop först.'); return; }
-  const r = await api('/api/term/open', { cols: term.cols, rows: term.rows });
+  const r = await api('/api/term/open', { cols: term.cols, rows: term.rows, root: new URLSearchParams(location.search).has('root') });
   if (!r.ok) { msg(r.j.error || 'Kunde inte öppna terminalen.'); $('st').textContent = 'av'; return; }
   msg(''); id = r.j.id; seq = 0; alive = true; $('st').textContent = 'ansluten'; $('st').classList.add('on');
   term.focus(); poll();

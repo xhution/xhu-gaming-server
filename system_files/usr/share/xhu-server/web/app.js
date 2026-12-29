@@ -494,9 +494,14 @@ function renderSsh(j) {
   const open = el('div', 'ctrl');
   const ot = el('a', 'btn lime', 'Öppna terminal'); ot.href = '/terminal';
   const of = el('a', 'btn', 'Öppna filer'); of.href = '/filer';
-  open.append(ot, of); box.append(open);
+  open.append(ot, of);
+  if (j.shell && j.admin) { const orr = el('a', 'btn', 'Öppna root-terminal'); orr.href = '/terminal?root=1'; open.append(orr); }
+  box.append(open);
   sw('Filer (SFTP)', j.sftp, 'sftp', `sftp://${j.files_user}@${host}/Filer – parade datorer kommer åt filerna`);
   sw('Terminal (SSH)', j.shell, 'shell', j.shell ? `ssh ${j.user}@${host} – bara enheter som fått lov nedan` : 'Av – ingen kan logga in i terminalen');
+  if (j.shell) sw('Full behörighet', j.admin, 'admin', j.admin
+    ? 'På – sudo utan lösenord, och Öppna root-terminal ger rot direkt. Bara hemma och via Tailscale.'
+    : 'Av – sudo frågar efter xhu-lösenordet');
   box.append(el('div', 'lbl sub', 'ANSLUTNA NU'));
   if (!j.sessions.length) box.append(el('p', 'muted', 'Ingen är ansluten med SSH just nu.'));
   for (const x of j.sessions) {
