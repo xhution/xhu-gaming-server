@@ -817,9 +817,16 @@ def app_logs(aid, a):
     if DRY:
         return "DRY: ingen logg"
     parts = []
+    noise = re.compile(r"(Path ID:|^\S+ \S+ \S+: (ADDONS|CONTENT\w*|DEFAULT_WRITE_PATH|EXECUTABLE_PATH|GAME\w*|MOD|OFFICIAL_ADDONS|"
+                       r"PLATFORM|SHADER_SOURCE\w*|USRLOCAL|LOCALIZATION|EXECUTABLE_PATH)\b|librenderdoc|^\S+ \S+ \S+: -+$|"
+                       r"Loaded /home/.*\.so, got|dxlevel)")
     for u in a.get("log_units", []):
-        rc, out = sh(["podman", "exec", f"xhu-app-{aid}", "journalctl", "-u", u, "-n", "80", "--no-pager", "-o", "short-iso"], 20)
-        parts.append(f"===== {u} =====\n" + (out.strip() or "(tomt)"))
+        # för CS2: varför den stannade (systemd) först, och sedan de sista raderna utan sökvägslistor och laddade bibliotek
+        rc, st = sh(["podman", "exec", f"xhu-app-{aid}", "systemctl", "status", u, "--no-pager", "-n", "0"], 15)
+        head = "\n".join(l.strip() for l in st.splitlines() if re.search(r"Active:|Main PID|code=|status=", l))
+        rc, out = sh(["podman", "exec", f"xhu-app-{aid}", "journalctl", "-u", u, "-n", "600", "--no-pager", "-o", "short-iso"], 25)
+        lines = [l for l in out.splitlines() if not noise.search(l)]
+        parts.append(f"===== {u} =====\n" + (head + "\n---\n" if head else "") + ("\n".join(lines[-70:]).strip() or "(tomt)"))
     if not parts:
         for u in a["units"]:
             name = u.replace(".container", "")
