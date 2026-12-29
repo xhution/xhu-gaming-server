@@ -4,21 +4,37 @@
 #  2. första gången: kör "cs2manager.sh install" med svaren från appens inställningar
 #  3. annars: byter profil om du har ändrat den
 set -euo pipefail
-REPO="${CS2M_REPO:-xhution/cs2-manager}"
+REPOS="${CS2M_REPO:-xhution/xhu-cs2-manager xhution/cs2-manager}"   # repot har bytt namn – prova det nya först
 DIR=/opt/cs2-manager
 STATUS=/var/lib/cs2m/xhu-status
 say() { echo "$*"; echo "$*" > "$STATUS"; }
-auth=(-c "http.extraHeader=Authorization: Bearer ${GH_TOKEN:-}")
+# GitHub tar emot nyckeln som lösenord för "x-access-token" (fungerar för både vanliga och fine-grained nycklar)
+basic=$(printf 'x-access-token:%s' "${GH_TOKEN:-}" | base64 -w0)
+auth=(-c "http.extraHeader=Authorization: Basic $basic" -c credential.helper= -c core.askPass=true)
+export GIT_TERMINAL_PROMPT=0
 
 if [ -z "${GH_TOKEN:-}" ]; then say "FEL: GitHub-nyckel saknas – fyll i den i appens inställningar."; exit 1; fi
 if [ -d "$DIR/.git" ]; then
   say "Uppdaterar CS2 Manager …"
   git "${auth[@]}" -C "$DIR" pull --ff-only -q || say "Kunde inte uppdatera CS2 Manager – kör vidare med den version som finns."
 else
-  say "Hämtar CS2 Manager från $REPO …"
-  rm -rf "$DIR.tmp"
-  git "${auth[@]}" clone -q --depth 1 "https://github.com/$REPO.git" "$DIR.tmp" || { say "FEL: kunde inte hämta $REPO – kolla GitHub-nyckeln."; exit 1; }
-  mv "$DIR.tmp" "$DIR"
+  ok=""; why=""
+  for REPO in $REPOS; do
+    say "Hämtar CS2 Manager från $REPO …"
+    rm -rf /opt/cs2-manager.tmp
+    if err=$(git "${auth[@]}" clone -q --depth 1 "https://github.com/$REPO.git" /opt/cs2-manager.tmp 2>&1); then ok=1; break; fi
+    echo "$err" | sed "s/$basic/***/g" >&2
+    case "$err" in
+      *"not found"*|*"404"*) w="nyckeln ser inte repot $REPO. Välj repot under Repository access när du skapar nyckeln" ;;
+      *"403"*|*"401"*|*"Authentication failed"*|*"could not read Username"*) w="GitHub godtar inte nyckeln (fel, utgången eller saknar Contents: Read-only)" ;;
+      *"Could not resolve"*|*"timed out"*|*"unable to access"*) w="servern når inte github.com – kolla internet" ;;
+      *) w=$(echo "$err" | tail -1 | cut -c1-120) ;;
+    esac
+    [ -n "$why" ] || why=$w   # visa orsaken för det nya reponamnet
+  done
+  [ -n "$ok" ] || { say "FEL: kunde inte hämta CS2 Manager – $why."; exit 1; }
+  # /opt/cs2-manager är en volym (mapp på servern) – kopiera in, flytta inte över den
+  cp -a /opt/cs2-manager.tmp/. "$DIR"/ && rm -rf /opt/cs2-manager.tmp
 fi
 M="$DIR/linux/cs2manager.sh"
 [ -f "$M" ] || { say "FEL: hittar inte linux/cs2manager.sh i repot."; exit 1; }

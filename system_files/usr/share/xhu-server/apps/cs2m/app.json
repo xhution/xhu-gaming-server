@@ -11,7 +11,7 @@
   "data_owner_dirs": ["home"],
   "conflicts": ["cs2"],
   "status_file": "state/xhu-status",
-  "note": "Hämtar ditt CS2 Manager från ditt privata repo xhution/cs2-manager med GitHub-nyckeln nedan, och installerar CS2 (cirka 60 GB, kan ta en timme).",
+  "note": "Hämtar ditt CS2 Manager från ditt privata repo xhution/xhu-cs2-manager med GitHub-nyckeln nedan, och installerar CS2 (cirka 60 GB, kan ta en timme).",
   "settings": [
     {"key": "GH_TOKEN", "label": "GitHub-nyckel (läsrätt till xhution/xhu-cs2-manager)", "default": "", "secret": true, "required": true,
      "help": "GitHub → Settings → Developer settings → Fine-grained tokens → bara repot xhu-cs2-manager, Contents: Read-only. Sparas bara på servern."},
