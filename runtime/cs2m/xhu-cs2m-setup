@@ -12,6 +12,7 @@ say() { echo "$*"; echo "$*" > "$STATUS"; }
 basic=$(printf 'x-access-token:%s' "${GH_TOKEN:-}" | base64 -w0)
 auth=(-c "http.extraHeader=Authorization: Basic $basic" -c credential.helper= -c core.askPass=true)
 export GIT_TERMINAL_PROMPT=0
+export GITHUB_TOKEN="${GH_TOKEN:-}"   # så att CS2 Manager kan hämta dina plugin-releaser (t.ex. CS2Duels)
 
 if [ -z "${GH_TOKEN:-}" ]; then say "FEL: GitHub-nyckel saknas – fyll i den i appens inställningar."; exit 1; fi
 if [ -d "$DIR/.git" ]; then
