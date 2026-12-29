@@ -802,6 +802,17 @@ def doctor():
                 "" if a["state"] in ("på", "pausad", "pågår") else f"Stäng av och slå på appen igen. Logg: journalctl -u xhu-app-{a['id']}*")
     keys = sum(1 for d in load_devices() if d.get("ssh_key"))
     add("ok", f"{len(load_devices())} parade enheter, {keys} med filåtkomst")
+    # syns diskarna för resten av servern (Media Server, SFTP), eller bara för serverprogrammet?
+    def _mps(path):
+        try:
+            return {l.split()[1].replace("\\040", " ") for l in open(path)}
+        except OSError:
+            return set()
+    mine = {m for m in _mps("/proc/self/mounts") if m == POOL_DIR or m.startswith(USB_ROOT + "/")}
+    if mine:
+        hidden = mine - _mps("/proc/1/mounts")
+        add("fail" if hidden else "ok", f"USB-diskar och lager syns för hela servern ({len(mine) - len(hidden)} av {len(mine)})",
+            "Uppdatera servern och starta om – då syns de i Media Server och SFTP." if hidden else "")
     return checks
 
 

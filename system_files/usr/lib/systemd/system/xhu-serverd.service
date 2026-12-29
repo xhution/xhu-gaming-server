@@ -14,8 +14,8 @@ StateDirectoryMode=0700
 Restart=always
 RestartSec=3
 NoNewPrivileges=yes
-ProtectHome=yes
-PrivateTmp=yes
+# Ingen egen mount-namnrymd (PrivateTmp/ProtectHome): då hamnar USB-diskarna och Delat lager
+# bara i tjänstens egen vy och syns tomma för Media Server, SFTP och resten av servern.
 
 [Install]
 WantedBy=multi-user.target
