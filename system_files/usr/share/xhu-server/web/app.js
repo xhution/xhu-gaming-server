@@ -104,6 +104,9 @@ async function loadApps() {
     const h = el('h3', null, a.name); h.append(el('span', 'st ' + a.state, a.state)); w.append(h, el('p', null, a.desc));
     if (a.job) w.append(el('div', 'job', a.job));
     else if (a.status) w.append(el('div', 'job', a.status));
+    if (a.progress) {   // CS2 laddas ner
+      const pb = el('div', 'bar big'); const i = el('i', 'work'); i.style.width = Math.max(2, a.progress.pct) + '%'; pb.append(i); w.append(pb);
+    }
     const b = el('div', 'btns');
     const btn = (t, cls, fn) => { const x = el('button', cls, t); x.addEventListener('click', fn); b.append(x); return x; };
     if (!a.installed) btn('Installera', 'lime', () => showForm(w, a, 'install'));

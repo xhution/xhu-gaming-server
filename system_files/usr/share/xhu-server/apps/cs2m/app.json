@@ -5,7 +5,7 @@
   "port": 27015,
   "open": "steam://connect/{host}:27015",
   "ports": ["27015/tcp", "27015/udp", "27020/udp"],
-  "min_free_gb": 65,
+  "min_free_gb": 65, "steam_log": "state/xhu-steam.log", "steam_unit": "xhu-cs2m-setup",
   "data": ["home", "state", "manager"],
   "data_owner": 1000,
   "data_owner_dirs": ["home"],

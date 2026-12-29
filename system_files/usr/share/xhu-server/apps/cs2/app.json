@@ -9,7 +9,7 @@
     "27015/udp",
     "27020/udp"
   ],
-  "min_free_gb": 65,
+  "min_free_gb": 65, "steam_container": "xhu-app-cs2",
   "data": [
     "server"
   ],

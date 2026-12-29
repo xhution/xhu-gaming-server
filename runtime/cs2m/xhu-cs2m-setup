@@ -42,8 +42,10 @@ M="$DIR/linux/cs2manager.sh"
 if [ ! -s /var/lib/cs2m/cs2manager.conf ]; then
   say "Installerar CS2 (cirka 60 GB första gången – kan ta en timme) …"
   # svaren på frågorna: servernamn, GSLT, profil, installera SSH (nej – servern har redan SSH)
+  # utskriften sparas i appens mapp så att xhu kan visa hur långt nedladdningen har kommit
+  : > /var/lib/cs2m/xhu-steam.log
   printf '%s\n%s\n%s\nn\n' "${NAME:-xhu gaming}" "${GSLT:-}" "${PROFILE:-competitive}" | \
-    PORT="${PORT:-27015}" MAXP="${MAXP:-16}" bash "$M" install
+    PORT="${PORT:-27015}" MAXP="${MAXP:-16}" bash "$M" install 2>&1 | tee -a /var/lib/cs2m/xhu-steam.log
   say "Klart"
 else
   # ändrade inställningar från xhu

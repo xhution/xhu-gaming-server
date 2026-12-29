@@ -595,16 +595,127 @@ def app_job(aid, action, settings=None, delete_data=False):
         app_jobs.pop(aid, None)
 
 
+# ---------- förlopp när CS2 laddas ner (steamcmd) ----------
+STEAM_RE = re.compile(r"Update state \(0x([0-9a-f]+)\) ([a-z ]+?), progress: ([\d.]+) \((\d+) / (\d+)\)")
+STEAM_SELF_RE = re.compile(r"\[\s*(\d+)%\] (Downloading update|Checking for available updates|Extracting package|Installing update)")
+STEAM_PHASE = {"downloading": "Laddar ner CS2", "verifying update": "Kontrollerar nedladdningen",
+               "verifying install": "Kontrollerar filerna", "preallocating": "Förbereder disken",
+               "committing": "Packar upp", "reconfiguring": "Förbereder"}
+steam_speed = {}
+app_prog = {}          # id -> förlopp från ett kommando som körs (t.ex. Uppdatera CS2)
+
+
+def steam_parse(text, key):
+    """Läser steamcmds utskrift och ger {phase, pct, detail, eta}, eller None om inget laddas ner."""
+    text = text[-12000:].replace("\r", "\n")
+    m = None
+    for m in STEAM_RE.finditer(text):
+        pass
+    if m:
+        if re.search(r"Success! App '\d+' fully installed|Error! App '\d+'", text[m.end():]):
+            steam_speed.pop(key, None)
+            return None
+        phase = STEAM_PHASE.get(m.group(2).strip(), "Laddar ner CS2")
+        pct, done, tot = float(m.group(3)), int(m.group(4)), int(m.group(5))
+        detail, eta = f"{human_size(done)} av {human_size(tot)}", None
+        if m.group(2).startswith("download"):
+            t = time.time()
+            last = steam_speed.get(key)
+            if not last or done < last[1]:
+                steam_speed[key] = (t, done, 0)
+            elif t - last[0] >= 5:
+                rate = (done - last[1]) / (t - last[0])
+                rate = rate if not last[2] else 0.7 * last[2] + 0.3 * rate
+                steam_speed[key] = (t, done, rate)
+            rate = steam_speed[key][2]
+            if rate > 0:
+                detail += f" · {human_size(rate)}/s"
+                eta = int((tot - done) / rate)
+        return {"phase": phase, "pct": int(pct), "detail": detail, "eta": eta}
+    s2 = None
+    for s2 in STEAM_SELF_RE.finditer(text):
+        pass
+    if s2:
+        return {"phase": "Uppdaterar Steam", "pct": int(s2.group(1)), "detail": "", "eta": None}
+    return None
+
+
+def eta_text(sec):
+    if sec is None:
+        return ""
+    if sec < 60:
+        return "under en minut kvar"
+    m = round(sec / 60)
+    return f"cirka {m} min kvar" if m < 60 else f"cirka {m // 60} h {m % 60} min kvar"
+
+
+def prog_text(p):
+    return " · ".join(x for x in (f"{p['phase']} {p['pct']} %", p.get("detail"), eta_text(p.get("eta"))) if x)
+
+
+_logcache = {}
+
+
+def app_steam_progress(aid, a):
+    """Förlopp för en app som laddar ner CS2: från en loggfil i appens mapp eller containerns logg."""
+    if aid in app_prog:
+        return app_prog[aid]
+    if a.get("steam_log"):
+        f = os.path.join(APP_DATA, aid, a["steam_log"])
+        try:
+            if time.time() - os.path.getmtime(f) < 300:
+                with open(f, "rb") as fh:
+                    fh.seek(max(0, os.path.getsize(f) - 12000))
+                    return steam_parse(fh.read().decode("utf-8", "replace"), aid)
+        except OSError:
+            pass
+    cmd = None
+    if a.get("steam_unit"):        # systemd i containern (ditt CS2 Manager)
+        cmd = ["podman", "exec", f"xhu-app-{aid}", "journalctl", "-u", a["steam_unit"], "-n", "60",
+               "--since", "-5min", "--no-pager", "-o", "cat"]
+    elif a.get("steam_container"):
+        cmd = ["podman", "logs", "--tail", "60", "--since", "5m", a["steam_container"]]
+    if not cmd or DRY:
+        return None
+    c = _logcache.get(aid)
+    if not c or time.time() - c[0] > 3:
+        rc, out = sh(cmd, 10)
+        c = (time.time(), out if rc == 0 else "")
+        _logcache[aid] = c
+    return steam_parse(c[1], aid) if c[1] else None
+
+
 def app_cmd(aid, cmd):
     a = catalog().get(aid)
     try:
-        rc, out = sh(["podman", "exec", f"xhu-app-{aid}", "bash", "/opt/cs2-manager/linux/cs2manager.sh", *cmd["args"]], 3600)
+        args = ["podman", "exec", f"xhu-app-{aid}", "bash", "/opt/cs2-manager/linux/cs2manager.sh", *cmd["args"]]
+        if DRY:
+            rc, out = 0, ""
+        else:
+            pr = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            buf = b""
+            t_end = time.time() + 3600
+            while True:
+                chunk = pr.stdout.read1(4096) if hasattr(pr.stdout, "read1") else pr.stdout.read(4096)
+                if not chunk:
+                    break
+                buf = (buf + chunk)[-20000:]
+                p_ = steam_parse(buf.decode("utf-8", "replace"), aid + ":cmd")
+                if p_:
+                    app_prog[aid] = p_
+                    app_jobs[aid] = cmd["label"] + " · " + prog_text(p_)
+                if time.time() > t_end:
+                    pr.kill()
+                    break
+            rc = pr.wait()
+            out = buf.decode("utf-8", "replace").strip()
         if rc == 0:
             add_event("app", f"{a['name']}: {cmd['label'].lower()} klart", "")
         else:
             add_event("warn", f"{a['name']}: {cmd['label'].lower()} misslyckades", (out.splitlines() or [""])[-1][:200])
     finally:
         app_jobs.pop(aid, None)
+        app_prog.pop(aid, None)
 
 
 def apps_list(host):
@@ -632,8 +743,12 @@ def apps_list(host):
                 pass
             if inner == "Klart":
                 inner = None
+        prog = app_steam_progress(aid, a) if on else None
+        if prog and aid not in app_prog:
+            inner = prog_text(prog)
+            state = "pågår"
         res.append({"id": aid, "name": a["name"], "desc": a["desc"], "state": state, "job": app_jobs.get(aid),
-                    "status": inner, "commands": [{"id": c["id"], "label": c["label"]} for c in a.get("commands", [])] if on else [],
+                    "status": inner, "progress": prog, "commands": [{"id": c["id"], "label": c["label"]} for c in a.get("commands", [])] if on else [],
                     "open": a.get("open", "").replace("{host}", host), "note": a.get("note", ""),
                     "min_free_gb": a.get("min_free_gb", 0), "settings": settings_out, "installed": installed,
                     "client": app_client_info(a, st, host) if on else None})
