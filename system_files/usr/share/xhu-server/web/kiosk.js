@@ -21,6 +21,10 @@ async function tick() {
   let s;
   try { const r = await fetch('/api/kiosk', { cache: 'no-store' }); s = await r.json(); } catch { return; }
   $('name').textContent = s.name;
+  const r_ = s.remote || {};
+  const showQ = r_.state === 'logga in' && !!r_.auth_url;
+  $('tsq').hidden = !showQ;
+  if (showQ) { wake(); if ($('tsimg').dataset.u !== r_.auth_url) { $('tsimg').dataset.u = r_.auth_url; $('tsimg').src = '/api/remote/qr?t=' + Date.now(); } }
   const u = s.update || {};
   const showU = u.active || (u.error && Date.now() / 1000 - (u.started || 0) < 1800);
   $('upd').hidden = !showU;

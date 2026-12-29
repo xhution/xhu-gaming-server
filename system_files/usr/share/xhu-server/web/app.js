@@ -422,6 +422,9 @@ function renderRemote(r) {
     box.append(el('p', null, 'Ett steg kvar: logga in servern på ditt Tailscale-konto.'));
     const a = el('a', 'btn lime', 'Logga in på Tailscale'); a.href = r.auth_url; a.target = '_blank'; a.rel = 'noopener'; box.append(a);
     box.append(el('p', 'muted', 'Har du inget konto skapar du ett gratis, till exempel med ditt Apple- eller Google-konto. Sidan uppdateras av sig själv när det är klart.'));
+    box.append(el('p', 'muted', 'Sitter du vid en dator: QR-koden syns också på serverns skärm – skanna den med iPhonen.'));
+    const img = el('img', 'qr'); box.append(img);
+    fetch('/api/remote/qr', { headers: { Authorization: 'Bearer ' + token } }).then((q) => q.ok ? q.blob() : null).then((bl) => { if (bl) img.src = URL.createObjectURL(bl); else img.remove(); });
   } else if (r.state === 'startar' || r.state === 'logga in') {
     box.append(el('p', 'muted', 'Startar Tailscale … länken för att logga in kommer om några sekunder.'));
     if (r.waited > 25) {

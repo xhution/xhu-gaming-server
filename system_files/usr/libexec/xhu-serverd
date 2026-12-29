@@ -1283,6 +1283,15 @@ def ts_status(fresh=False):
     return out
 
 
+def qr_svg(text):
+    """QR-kod som SVG (qrencode)."""
+    if not text or not shutil.which("qrencode"):
+        return None
+    r = subprocess.run(["qrencode", "-t", "SVG", "-m", "2", "-s", "8", "--foreground=000000", "--background=FFFFFF", "-o", "-", text],
+                       capture_output=True, timeout=10)
+    return r.stdout if r.returncode == 0 else None
+
+
 def remote_on():
     """tailscale up i bakgrunden – svarar med inloggningslänken när den kommer."""
     if remote_job["running"]:
@@ -1291,8 +1300,9 @@ def remote_on():
     def work():
         try:
             sh(["systemctl", "enable", "--now", "tailscaled.service"], 30)
-            pr = subprocess.Popen(["tailscale", "up", "--hostname=" + re.sub(r"[^a-z0-9-]", "-", socket.gethostname().lower())[:40],
-                                   "--accept-dns=false", "--timeout=15m"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+            pr = subprocess.Popen(["tailscale", "up", "--reset", "--hostname=" + re.sub(r"[^a-z0-9-]", "-", socket.gethostname().lower())[:40],
+                                   "--accept-dns=false", "--timeout=15m"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                                  bufsize=1)
             for line in pr.stdout:
                 remote_job["out"] = (remote_job["out"] + line)[-2000:]
                 m = re.search(r"https://login\.tailscale\.com/\S+", line)
@@ -1659,6 +1669,14 @@ class H(BaseHTTPRequestHandler):
             if not find_device(self.token()):
                 return self.send(401, {"error": "inte parad"})
             return self.send(200, ssh_state())
+        if path == "/api/remote/qr":
+            # QR-koden för Tailscale-inloggningen: på serverns egen skärm, och för parade enheter
+            if self.client_address[0] not in ("127.0.0.1", "::1") and not find_device(self.token()):
+                return self.send(401, {"error": "inte parad"})
+            svg = qr_svg(ts_status().get("auth_url"))
+            if not svg:
+                return self.send(404, {"error": "ingen inloggning pågår"})
+            return self.send(200, ctype="image/svg+xml", body=svg)
         if path == "/api/kiosk":
             # bara för serverns egen skärm (samma dator) – visar koden som ändå står på skärmen
             if self.client_address[0] not in ("127.0.0.1", "::1"):

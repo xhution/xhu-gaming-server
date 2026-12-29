@@ -63,3 +63,6 @@ kbd{font:700 .8vw Inter,sans-serif;color:#eee;background:#1a1a1a;border:1px soli
 @keyframes xhuflow{from{background-position:200% 0}to{background-position:0 0}}
 .uph{font-size:1.7vw;font-weight:800;margin-bottom:.4vw}
 .unote{margin-top:1.4vw;font-size:.95vw}
+#tsq{position:fixed;inset:0;background:rgba(5,5,5,.92);display:flex;align-items:center;justify-content:center;z-index:4}
+#tsq[hidden]{display:none}
+.tsimg{width:22vw;height:22vw;margin:1.4vw auto;display:block;border-radius:1vw;background:#fff;padding:.6vw}

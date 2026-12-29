@@ -4,7 +4,7 @@ set -euxo pipefail
 # Det servern behöver: hitta varandra i nätverket (mDNS), brandvägg, temperaturer och diskhälsa
 dnf5 install -y avahi nss-mdns firewalld lm_sensors smartmontools python3 hostname htop tmux \
   wol ethtool nano rsync e2fsprogs openssh-server openssl curl \
-  ntfs-3g exfatprogs dosfstools
+  ntfs-3g exfatprogs dosfstools qrencode
 
 # delat lager: mergerfs (slår ihop diskar utan formatering) och SnapRAID (valfritt nattligt skydd)
 dnf5 install -y fuse3 snapraid || dnf5 install -y fuse3
