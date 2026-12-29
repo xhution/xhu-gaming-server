@@ -47,7 +47,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.6.0"
+VERSION = "0.9.0"   # höj vid varje ny funktion: 0.9.0 = skötsel, SSH/SFTP i mobilen, fjärråtkomst, val av disk och skärm
 PORT = int(os.environ.get("XHU_SERVER_PORT", "8484"))
 TLS_PORT = int(os.environ.get("XHU_SERVER_TLS_PORT", "8443"))
 SSH_PORT = int(os.environ.get("XHU_SERVER_SSH_PORT", "22"))
