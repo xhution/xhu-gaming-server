@@ -6,7 +6,7 @@
   "open": "http://{host}:8090",
   "ports": ["8090/tcp", "1900/udp"],
   "min_free_gb": 1,
-  "data": ["live"],
+  "data": ["live", "thumbs"],
   "note": "TV:n hittar den under Media/DLNA. Starta xhu Live på speldatorn för att sända spelet.",
   "settings": [
     {"key": "NAME", "label": "Namn som TV:n visar", "default": "XHU Media Server"},

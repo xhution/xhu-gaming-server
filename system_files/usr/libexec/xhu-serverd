@@ -47,7 +47,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.13.0"   # höj vid varje ny funktion: 0.13.0 = Windows-delning (SMB) – allt, samlingsmappen eller valda mappar
+VERSION = "0.14.0"   # höj vid varje ny funktion: 0.14.0 = XHU Media Server 3.1: lista eller miniatyrer, filtyper, storlek
 PORT = int(os.environ.get("XHU_SERVER_PORT", "8484"))
 TLS_PORT = int(os.environ.get("XHU_SERVER_TLS_PORT", "8443"))
 # Cloudflare Tunnel lämnar trafiken här (bara på 127.0.0.1). Den räknas aldrig som serverns egen skärm.

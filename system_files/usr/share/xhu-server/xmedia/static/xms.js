@@ -1,6 +1,14 @@
 "use strict";
 const $ = (id) => document.getElementById(id);
-const ICON = { dir: "📁", video: "🎬", audio: "🎵", image: "🖼️", other: "📄" };
+const ICON = { dir: "📁", video: "🎬", audio: "🎵", image: "🖼️", program: "💿", archive: "📦", doc: "📄", other: "📎" };
+const TYPES = [["all", "Allt"], ["dir", "Mappar"], ["video", "Filmer"], ["image", "Bilder"], ["audio", "Musik"],
+  ["program", "Program"], ["archive", "Packade"], ["doc", "Dokument"], ["other", "Övrigt"]];
+const TYPENAME = { dir: "Mapp", video: "Film", image: "Bild", audio: "Musik", program: "Program", archive: "Packad fil", doc: "Dokument", other: "Fil" };
+// visningsval sparas i webbläsaren (fungerar det inte där, gäller de bara tills sidan laddas om)
+const PREF = (() => { try { return JSON.parse(localStorage.getItem("xms-view") || "{}"); } catch { return {}; } })();
+const VIEW = { mode: PREF.mode === "list" ? "list" : "grid", size: Number(PREF.size) || 170, type: "all", sort: PREF.sort || "name" };
+let CURRENT = [], SEARCHING = false;
+function savePref() { try { localStorage.setItem("xms-view", JSON.stringify({ mode: VIEW.mode, size: VIEW.size, sort: VIEW.sort })); } catch {} }
 let LIB = 0, PATH = "", LIVEON = false, hls = null, statusData = null;
 
 function el(tag, cls, txt) { const e = document.createElement(tag); if (cls) e.className = cls; if (txt != null) e.textContent = txt; return e; }
@@ -62,17 +70,75 @@ function crumbs(libName) {
   });
 }
 
-function tiles(items, searching) {
-  const g = $("grid"); g.replaceChildren();
-  if (!items.length) { g.append(el("div", "empty", searching ? "Inga träffar. Prova ett annat ord." : "Här är det tomt. Lägg filmer, serier och klipp i servern så syns de här.")); return; }
-  items.forEach((it) => {
-    const t = el("div", "tile " + it.type);
-    t.append(el("div", "ic", ICON[it.type] || ICON.other), el("div", "nm", it.name),
-      el("div", "sz", it.type === "dir" ? "Mapp" : (it.library ? it.library + " · " : "") + human(it.size)));
-    t.onclick = () => { if (it.type === "dir") { PATH = it.path; browse(); } else openMedia(it); };
-    g.append(t);
-  });
+function tiles(items, searching) { CURRENT = items; SEARCHING = !!searching; typeChips(); render(); }
+
+function typeChips() {
+  const c = $("types"); c.replaceChildren();
+  const have = new Set(CURRENT.map((i) => i.type));
+  if (VIEW.type !== "all" && !have.has(VIEW.type)) VIEW.type = "all";
+  for (const [k, n] of TYPES) {
+    if (k !== "all" && !have.has(k)) continue;
+    const count = k === "all" ? CURRENT.length : CURRENT.filter((i) => i.type === k).length;
+    const b = el("button", "chip" + (VIEW.type === k ? " on" : ""), `${n} ${count}`);
+    b.onclick = () => { VIEW.type = k; typeChips(); render(); };
+    c.append(b);
+  }
 }
+
+function sorted(items) {
+  const a = [...items], dirFirst = (x, y) => (x.type === "dir" ? 0 : 1) - (y.type === "dir" ? 0 : 1);
+  const by = { name: (x, y) => x.name.localeCompare(y.name, "sv", { numeric: true }),
+    new: (x, y) => (y.mtime || 0) - (x.mtime || 0), big: (x, y) => (y.size || 0) - (x.size || 0),
+    type: (x, y) => (TYPENAME[x.type] || "").localeCompare(TYPENAME[y.type] || "", "sv") || x.name.localeCompare(y.name, "sv", { numeric: true }) }[VIEW.sort];
+  return a.sort((x, y) => dirFirst(x, y) || by(x, y));
+}
+
+function preview(it, big) {
+  // riktig miniatyr från servern; finns ingen, visas bilden själv eller en ikon
+  const box = el("div", "pv " + it.type);
+  const icon = () => { box.replaceChildren(el("span", "ic", ICON[it.type] || ICON.other)); };
+  if (it.thumb) {
+    const img = el("img"); img.loading = "lazy"; img.decoding = "async"; img.alt = "";
+    img.src = `${it.thumb}?s=${big ? Math.min(520, VIEW.size * 2) : 160}`;
+    img.onerror = () => { if (it.type === "image" && img.src.indexOf(it.url) < 0) { img.onerror = icon; img.src = it.url; } else icon(); };
+    box.append(img);
+    if (it.type === "video") box.append(el("span", "play", "▶"));
+  } else icon();
+  return box;
+}
+
+function render() {
+  const g = $("grid"); g.replaceChildren();
+  g.className = VIEW.mode === "list" ? "list" : "grid";
+  g.style.setProperty("--tile", VIEW.size + "px");
+  $("sizewrap").hidden = VIEW.mode === "list";
+  const items = sorted(VIEW.type === "all" ? CURRENT : CURRENT.filter((i) => i.type === VIEW.type));
+  if (!items.length) { g.append(el("div", "empty", SEARCHING ? "Inga träffar. Prova ett annat ord." : CURRENT.length ? "Inga filer av den typen här." : "Här är det tomt. Lägg filmer, bilder och program på servern så syns de här.")); return; }
+  const open = (it) => { if (it.type === "dir") { PATH = it.path; browse(); } else openMedia(it); };
+  for (const it of items) {
+    const meta = it.type === "dir" ? "Mapp" : [it.library, TYPENAME[it.type], human(it.size)].filter(Boolean).join(" · ");
+    if (VIEW.mode === "list") {
+      const r = el("div", "row " + it.type);
+      r.append(preview(it, false), el("div", "nm", it.name), el("div", "sz", meta),
+        el("div", "dt", it.mtime ? new Date(it.mtime * 1000).toLocaleDateString("sv-SE") : ""));
+      r.onclick = () => open(it); g.append(r);
+    } else {
+      const t = el("div", "tile " + it.type);
+      t.append(preview(it, true), el("div", "nm", it.name), el("div", "sz", meta));
+      t.onclick = () => open(it); g.append(t);
+    }
+  }
+}
+
+for (const b of document.querySelectorAll("#view button")) {
+  b.classList.toggle("on", b.dataset.v === VIEW.mode);
+  b.onclick = () => { VIEW.mode = b.dataset.v; for (const x of document.querySelectorAll("#view button")) x.classList.toggle("on", x === b); savePref(); render(); };
+}
+$("size").value = VIEW.size;
+$("size").addEventListener("input", () => { VIEW.size = Number($("size").value); $("grid").style.setProperty("--tile", VIEW.size + "px"); });
+$("size").addEventListener("change", () => { savePref(); render(); });
+$("sort").value = VIEW.sort;
+$("sort").addEventListener("change", () => { VIEW.sort = $("sort").value; savePref(); render(); });
 
 async function browse() {
   try {
@@ -95,6 +161,10 @@ $("q").addEventListener("input", () => {
 });
 
 function openMedia(it) {
+  if (!["video", "audio", "image"].includes(it.type)) {   // program, packade filer och dokument laddas ner
+    if (it.type === "doc" && /\.(pdf|txt|md|log|nfo|srt)$/i.test(it.name)) { window.open(it.url, "_blank", "noopener"); return; }
+    const a = el("a"); a.href = it.url; a.download = it.name; document.body.append(a); a.click(); a.remove(); return;
+  }
   const b = $("mbody"); b.replaceChildren();
   $("mtitle").textContent = it.name; $("mdl").href = it.url;
   let m;

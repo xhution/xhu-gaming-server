@@ -41,6 +41,22 @@
       <div class="crumbs" id="crumbs"></div>
       <input type="search" id="q" placeholder="Sök i alla bibliotek …">
     </div>
+    <div class="tools">
+      <div class="seg" id="view">
+        <button data-v="grid" class="on" title="Miniatyrer">▦ Miniatyrer</button>
+        <button data-v="list" title="Lista">☰ Lista</button>
+      </div>
+      <label class="size" id="sizewrap" title="Storlek på miniatyrerna">
+        <span>Storlek</span><input type="range" id="size" min="80" max="360" step="10" value="170">
+      </label>
+      <select id="sort" aria-label="Sortera">
+        <option value="name">Namn A–Ö</option>
+        <option value="new">Nyast först</option>
+        <option value="big">Störst först</option>
+        <option value="type">Typ</option>
+      </select>
+    </div>
+    <div class="chips" id="types"></div>
     <div class="grid" id="grid"></div>
   </section>
 </main>

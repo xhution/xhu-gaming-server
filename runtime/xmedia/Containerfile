@@ -1,0 +1,4 @@
+# xhu xmedia-runtime: Python + ffmpeg, så att XHU Media Server kan göra miniatyrer av filmer och bilder.
+# Koden ligger kvar på servern (/usr/share/xhu-server/xmedia) och monteras in – den finns inte i avbilden.
+FROM docker.io/library/python:3.13-alpine
+RUN apk add --no-cache ffmpeg && mkdir -p /thumbs

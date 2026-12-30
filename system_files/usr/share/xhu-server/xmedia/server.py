@@ -15,7 +15,10 @@ Inställningar via miljövariabler:
 
 Endast Python-standardbiblioteket.
 """
+import hashlib
 import hmac
+import shutil
+import subprocess
 import html
 import json
 import mimetypes
@@ -31,7 +34,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
-VERSION = "3.0.0"
+VERSION = "3.1.0"
 HERE = Path(__file__).resolve().parent
 NAME = os.environ.get("XMS_NAME", "").strip() or "XHU Media Server"
 PORT = int(os.environ.get("XMS_PORT", "8090") or 8090)
@@ -45,6 +48,13 @@ VIDEO = {".mp4", ".mkv", ".avi", ".mov", ".wmv", ".m4v", ".ts", ".m2ts", ".webm"
 AUDIO = {".mp3", ".flac", ".wav", ".m4a", ".aac", ".ogg", ".opus", ".wma"}
 IMAGE = {".jpg", ".jpeg", ".png", ".gif", ".bmp", ".webp"}
 ALL = VIDEO | AUDIO | IMAGE
+PROGRAM = {".exe", ".msi", ".appimage", ".deb", ".rpm", ".flatpak", ".flatpakref", ".apk", ".dmg", ".pkg", ".bat", ".cmd", ".ps1", ".sh", ".jar"}
+ARCHIVE = {".zip", ".rar", ".7z", ".tar", ".gz", ".tgz", ".xz", ".bz2", ".zst", ".iso", ".img", ".cab"}
+DOC = {".pdf", ".txt", ".md", ".doc", ".docx", ".odt", ".rtf", ".xls", ".xlsx", ".ods", ".csv", ".ppt", ".pptx", ".epub", ".json", ".log", ".nfo", ".srt", ".ass", ".sub"}
+THUMBS = Path(os.environ.get("XMS_THUMBS", "/thumbs" if Path("/thumbs").is_dir() else "/tmp/xms-thumbs"))
+FFMPEG = shutil.which("ffmpeg")
+THUMB_SIZES = (160, 240, 360, 520)
+thumb_sem = threading.Semaphore(2)     # gamla laptopen: högst två bilder åt gången
 MIME = {".mkv": "video/x-matroska", ".flac": "audio/flac", ".ts": "video/mp2t", ".m2ts": "video/mp2t",
         ".m4v": "video/mp4", ".opus": "audio/ogg", ".webm": "video/webm", ".wma": "audio/x-ms-wma",
         ".wmv": "video/x-ms-wmv", ".avi": "video/x-msvideo"}
@@ -101,7 +111,8 @@ def mime(p):
 
 def kind(p):
     e = p.suffix.lower()
-    return "video" if e in VIDEO else "audio" if e in AUDIO else "image" if e in IMAGE else "other"
+    return ("video" if e in VIDEO else "audio" if e in AUDIO else "image" if e in IMAGE else
+            "program" if e in PROGRAM else "archive" if e in ARCHIVE else "doc" if e in DOC else "other")
 
 
 def upnp_class(p):
@@ -127,12 +138,56 @@ def rel_of(base, p):
     return "" if p == base else str(p.relative_to(base)).replace("\\", "/")
 
 
-def listing(p):
+HIDE = {"lost+found", "xhu-appar", "xhu-server-backup", "$RECYCLE.BIN", "System Volume Information"}
+
+
+def listing(p, everything=False):
+    """Mappar och filer. TV:n (DLNA) får bara media, webbsidan får allt (program, packade filer, dokument …)."""
     try:
         items = sorted(p.iterdir(), key=lambda x: (not x.is_dir(), x.name.lower()))
     except OSError:
         return []
-    return [x for x in items if not x.name.startswith(".") and (x.is_dir() or x.suffix.lower() in ALL)]
+    return [x for x in items if not x.name.startswith(".") and x.name not in HIDE and
+            (x.is_dir() or everything or x.suffix.lower() in ALL)]
+
+
+def thumb(f, size):
+    """Liten JPEG av en bild eller en bildruta ur en film (ffmpeg), sparad så att den bara görs en gång."""
+    if not FFMPEG or kind(f) not in ("image", "video"):
+        return None
+    try:
+        st = f.stat()
+    except OSError:
+        return None
+    key = hashlib.sha1(f"{f}|{st.st_size}|{int(st.st_mtime)}|{size}".encode()).hexdigest()
+    out = THUMBS / key[:2] / (key + ".jpg")
+    if out.exists():
+        return out
+    if not thumb_sem.acquire(timeout=20):
+        return None
+    try:
+        if out.exists():
+            return out
+        out.parent.mkdir(parents=True, exist_ok=True)
+        tmp = out.with_suffix(".tmp.jpg")
+        vf = f"scale='min({size},iw)':-2"
+        if kind(f) == "video":
+            # en bildruta en bit in i filmen (inte svarta förtexterna); funkar inte det – första bildrutan
+            tries = [["-ss", "30", "-i", str(f)], ["-i", str(f)]]
+        else:
+            tries = [["-i", str(f)]]
+        for t in tries:
+            cmd = [FFMPEG, "-hide_banner", "-loglevel", "error", "-y", *t, "-frames:v", "1", "-vf", vf, "-q:v", "5", str(tmp)]
+            try:
+                subprocess.run(cmd, timeout=40, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            except (OSError, subprocess.TimeoutExpired):
+                continue
+            if tmp.exists() and tmp.stat().st_size > 0:
+                os.replace(tmp, out)
+                return out
+        return None
+    finally:
+        thumb_sem.release()
 
 
 # ---------------------------------------------------------------- live
@@ -459,7 +514,7 @@ class H(BaseHTTPRequestHandler):
         if p == "/ConnectionManager.xml":
             return self.out(CM_SCPD, 'text/xml; charset="utf-8"')
         if p == "/api/status":
-            return self.jsn({"name": NAME, "version": VERSION, "ip": local_ip(), "port": PORT,
+            return self.jsn({"name": NAME, "version": VERSION, "ip": local_ip(), "port": PORT, "thumbs": bool(FFMPEG),
                              "live": live_on(), "live_enabled": bool(KEY), "uptime": int(time.time() - STARTED),
                              "libraries": [{"id": i, "name": l["name"], "ok": l["path"].is_dir(),
                                             "count": len(listing(l["path"])) if l["path"].is_dir() else 0}
@@ -479,6 +534,20 @@ class H(BaseHTTPRequestHandler):
             return self.file(f, ct, cache=False)
         if p.startswith("/media/"):
             return self.media(p)
+        if p.startswith("/thumb/"):
+            parts = p.split("/", 3)
+            base, f = lib_path(parts[2], parts[3]) if len(parts) == 4 else (None, None)
+            if f is None or not f.is_file():
+                return self.out("hittades inte", code=404)
+            try:
+                want = int((q.get("s") or ["240"])[0])
+            except ValueError:
+                want = 240
+            size = min(THUMB_SIZES, key=lambda x: abs(x - want))
+            t = thumb(f, size)
+            if not t:
+                return self.out("ingen miniatyr", code=404)
+            return self.file(t, "image/jpeg")
         return self.out("hittades inte", code=404)
 
     def api_browse(self, q):
@@ -487,7 +556,7 @@ class H(BaseHTTPRequestHandler):
         if p is None or not p.is_dir():
             return self.jsn({"error": "Mappen finns inte"}, 404)
         items = []
-        for x in listing(p):
+        for x in listing(p, everything=True):
             r = rel_of(base, x)
             if x.is_dir():
                 items.append({"type": "dir", "name": x.name, "path": r})
@@ -496,8 +565,10 @@ class H(BaseHTTPRequestHandler):
                     st = x.stat()
                 except OSError:
                     continue
+                u = quote(r, safe='/')
                 items.append({"type": kind(x), "name": x.name, "path": r, "size": st.st_size, "mtime": int(st.st_mtime),
-                              "url": f"/media/{int(idx)}/{quote(r, safe='/')}", "mime": mime(x)})
+                              "url": f"/media/{int(idx)}/{u}", "mime": mime(x),
+                              "thumb": f"/thumb/{int(idx)}/{u}" if kind(x) in ("image", "video") else ""})
         return self.jsn({"library": LIBS[int(idx)]["name"], "path": rel_of(base, p), "items": items})
 
     def api_search(self, q):
@@ -510,16 +581,21 @@ class H(BaseHTTPRequestHandler):
                 continue
             base = l["path"].resolve()
             for root, dirs, files in os.walk(base):
-                dirs[:] = [d for d in dirs if not d.startswith(".")]
+                dirs[:] = [d for d in dirs if not d.startswith(".") and d not in HIDE]
                 for fn in files:
-                    if Path(fn).suffix.lower() not in ALL:
+                    if fn.startswith("."):
                         continue
                     x = Path(root) / fn
                     r = rel_of(base, x)
                     if all(w in r.lower() for w in term.split()):    # träff i filnamn eller mappar
+                        try:
+                            st = x.stat()
+                        except OSError:
+                            continue
+                        u = quote(r, safe='/')
                         res.append({"type": kind(x), "name": fn, "path": r, "library": l["name"] + (" · " + str(Path(r).parent) if str(Path(r).parent) != "." else ""),
-                                    "url": f"/media/{i}/{quote(r, safe='/')}", "mime": mime(x),
-                                    "size": x.stat().st_size})
+                                    "url": f"/media/{i}/{u}", "mime": mime(x), "size": st.st_size, "mtime": int(st.st_mtime),
+                                    "thumb": f"/thumb/{i}/{u}" if kind(x) in ("image", "video") else ""})
                         if len(res) >= 200:
                             return self.jsn({"items": res})
         return self.jsn({"items": res})
@@ -529,7 +605,7 @@ class H(BaseHTTPRequestHandler):
         if len(parts) < 4:
             return self.out("hittades inte", code=404)
         base, f = lib_path(parts[2], parts[3])
-        if f is None or not f.is_file() or f.suffix.lower() not in ALL:
+        if f is None or not f.is_file() or f.name.startswith(".") or any(x in HIDE for x in f.parts):
             return self.out("hittades inte", code=404)
         size = f.stat().st_size
         a, b, code = 0, size - 1, 200

@@ -48,3 +48,15 @@ jobs:
           sudo podman build --pull=newer -t "$IMG" runtime/cs2m
           echo "${{ secrets.GITHUB_TOKEN }}" | sudo podman login ghcr.io -u "${{ github.actor }}" --password-stdin
           sudo podman push "$IMG"
+
+  xmedia-runtime:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Bygg och ladda upp xmedia-runtime (Python + ffmpeg för miniatyrer i XHU Media Server)
+        run: |
+          OWNER="$(echo '${{ github.repository_owner }}' | tr '[:upper:]' '[:lower:]')"
+          IMG="ghcr.io/${OWNER}/xhu-xmedia-runtime:latest"
+          sudo podman build --pull=newer -t "$IMG" runtime/xmedia
+          echo "${{ secrets.GITHUB_TOKEN }}" | sudo podman login ghcr.io -u "${{ github.actor }}" --password-stdin
+          sudo podman push "$IMG"

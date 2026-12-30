@@ -4,7 +4,7 @@ After=network.target
 
 [Container]
 ContainerName=xhu-app-xmedia
-Image=docker.io/library/python:3.13-alpine
+Image=ghcr.io/xhution/xhu-xmedia-runtime:latest
 AutoUpdate=registry
 Network=host
 SecurityLabelDisable=true
@@ -13,6 +13,7 @@ Volume=/usr/share/xhu-server/xmedia:/app:ro
 Volume=/usr/share/xhu-server/web:/xhuweb:ro
 Volume=/var/srv/xhu/Filer:/media:ro,rslave
 Volume=@DATA@/live:/live
+Volume=@DATA@/thumbs:/thumbs
 EnvironmentFile=@ENV@
 
 [Service]
