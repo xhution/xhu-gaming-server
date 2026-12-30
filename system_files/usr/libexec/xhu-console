@@ -1,9 +1,12 @@
 #!/usr/bin/python3 -I
-"""Serverns egen skärm (tty1): logga, adress, parningskod och status. Uppdateras var 5:e sekund.
-Visar också allt som är igång (tjänster och appar) med adresser, och snabbkommandona.
-Körs på tty2 (Ctrl+Alt+F2 från den grafiska skärmen) – eller på tty1 om den grafiska inte kan starta."""
+"""Serverns textskärm (tty2, eller tty1 om den grafiska inte kan starta).
+
+Samma innehåll som den grafiska skärmen: loggan med XHU GAMING SERVER, adress, parningskod,
+processor/temperatur/minne/disk, alla tjänster med adresser, enheterna och det senaste som hänt.
+Uppdateras var 3:e sekund. Siffrorna hämtas från xhu-serverd (/api/kiosk)."""
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -14,118 +17,299 @@ import urllib.request
 L = "\033[38;2;191;255;0m"      # lime
 W = "\033[97m"
 G = "\033[38;2;140;140;140m"
+D = "\033[38;2;70;70;70m"
+Y = "\033[38;2;255;214;102m"
+RED = "\033[38;2;255;107;107m"
 R = "\033[0m"
 B = "\033[1m"
 RUN = os.environ.get("XHU_SERVER_RUN", "/run/xhu-server")
 STATE = os.environ.get("XHU_SERVER_STATE", "/var/lib/xhu-server")
+TTY = os.environ.get("XHU_TTY", "tty1")
+API = os.environ.get("XHU_CONSOLE_API", "http://127.0.0.1:8484/api/kiosk")
+ART_FILE = os.environ.get("XHU_CONSOLE_ART", "/usr/share/xhu-server/console-art.json")
 
-LOGO = """
-  ██╗  ██╗██╗  ██╗██╗   ██╗
-  ╚██╗██╔╝██║  ██║██║   ██║
-   ╚███╔╝ ███████║██║   ██║   GAMING SERVER
-   ██╔██╗ ██╔══██║██║   ██║
-  ██╔╝ ██╗██║  ██║╚██████╔╝
-  ╚═╝  ╚═╝╚═╝  ╚═╝ ╚═════╝
-"""
+SMALL_LOGO = [
+    "██╗  ██╗██╗  ██╗██╗   ██╗",
+    "╚██╗██╔╝██║  ██║██║   ██║",
+    " ╚███╔╝ ███████║██║   ██║",
+    " ██╔██╗ ██╔══██║██║   ██║",
+    "██╔╝ ██╗██║  ██║╚██████╔╝",
+    "╚═╝  ╚═╝╚═╝  ╚═╝ ╚═════╝ ",
+]
+
+ANSI = re.compile(r"\033\[[0-9;?]*[A-Za-z]")
 
 
-def ip():
+def vlen(s):
+    return len(ANSI.sub("", s))
+
+
+def cut(s, n):
+    """Kortar en rad med färgkoder till n synliga tecken."""
+    if n <= 0:
+        return ""
+    out, seen, i = [], 0, 0
+    while i < len(s) and seen < n:
+        m = ANSI.match(s, i)
+        if m:
+            out.append(m.group())
+            i = m.end()
+            continue
+        out.append(s[i])
+        seen += 1
+        i += 1
+    return "".join(out) + R
+
+
+def pad(s, n):
+    s = cut(s, n) if vlen(s) > n else s
+    return s + " " * (n - vlen(s))
+
+
+def load_art():
+    try:
+        return json.load(open(ART_FILE, encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+ART = load_art()
+
+
+def kiosk():
+    try:
+        with urllib.request.urlopen(API, timeout=3) as r:
+            return json.load(r)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def fallback():
+    """Om serverprogrammet inte svarar: det viktigaste läses direkt från datorn."""
+    s = {"name": socket.gethostname(), "hostname": socket.gethostname(), "ips": [], "services": None,
+         "devices": [], "events": []}
     try:
         out = subprocess.run(["hostname", "-I"], capture_output=True, text=True, timeout=3).stdout.split()
-        return next((x for x in out if ":" not in x), None)
+        s["ips"] = [x for x in out if ":" not in x and not x.startswith("100.")]
     except Exception:  # noqa: BLE001
-        return None
-
-
-def pair_code():
+        pass
     try:
         d = json.load(open(os.path.join(RUN, "code")))
-        left = max(0, int(d["until"] - time.time()))
-        return d["code"], left
+        s["code"], s["code_left"] = d["code"], max(0, int(d["until"] - time.time()))
     except (OSError, ValueError, KeyError):
-        return None, 0
-
-
-def devices():
+        pass
     try:
-        return json.load(open(os.path.join(STATE, "devices.json")))
+        s["devices"] = json.load(open(os.path.join(STATE, "devices.json")))
     except (OSError, ValueError):
-        return []
-
-
-TTY = os.environ.get("XHU_TTY", "tty1")
-Y = "\033[38;2;255;214;102m"
-RED = "\033[38;2;255;107;107m"
-
-
-def services():
+        pass
     try:
-        with urllib.request.urlopen("http://127.0.0.1:8484/api/kiosk", timeout=3) as r:
-            return json.load(r).get("services", [])
-    except Exception:  # noqa: BLE001
-        return None
+        s["uptime"] = int(float(open("/proc/uptime").read().split()[0]))
+        s["load"] = os.getloadavg()[0]
+    except OSError:
+        pass
+    return s
 
 
 def human(n):
+    n = float(n or 0)
     for u in ("B", "KB", "MB", "GB", "TB"):
         if n < 1024 or u == "TB":
             return f"{n:.0f} {u}" if u in ("B", "KB", "MB") else f"{n:.1f} {u}"
         n /= 1024
 
 
-def screen():
-    cols = shutil.get_terminal_size((80, 25)).columns
-    lines = ["\033[2J\033[H", L + B + LOGO + R]
-    a = ip()
-    host = socket.gethostname()
-    if a:
-        lines.append(f"  {G}Webbsida{R}    {W}{B}http://{a}:8484{R}   {G}eller{R} http://{host}.local:8484")
-    else:
-        lines.append(f"  {G}Nätverk{R}     \033[38;2;255;180;92mInte ansluten – koppla in nätverkskabeln{R}")
-    c, left = pair_code()
-    if c:
-        spaced = " ".join(c[:3]) + "   " + " ".join(c[3:])
-        lines.append("")
-        lines.append(f"  {G}Parningskod{R} {L}{B}{spaced}{R}   {G}(ny om {left // 60}:{left % 60:02d}){R}")
-        lines.append(f"  {G}Skriv koden i xhu Portal → xhu Server på speldatorn, eller på webbsidan i mobilen.{R}")
-    devs = devices()
-    lines.append("")
-    online = [d for d in devs if time.time() - d.get("seen", 0) < 40]
-    lines.append(f"  {G}Parade enheter{R} {W}{len(devs)}{R}" + (": " + ", ".join(
-        (f"{L}● {R}" if d in online else f"{G}○ {R}") + d.get("name", "?") for d in devs[:5]) if devs else ""))
-    try:
-        u = shutil.disk_usage("/sysroot" if os.path.isdir("/sysroot") else "/")
-        lines.append(f"  {G}Disk{R}        {human(u.free)} ledigt av {human(u.total)}")
-    except OSError:
-        pass
-    try:
-        la = os.getloadavg()[0]
-        up = int(float(open("/proc/uptime").read().split()[0]))
-        lines.append(f"  {G}Belastning{R}  {la:.2f}    {G}Igång{R} {up // 86400} d {up % 86400 // 3600} h {up % 3600 // 60} min")
-    except OSError:
-        pass
-    sv = services()
-    lines.append("")
-    lines.append(f"  {L}{B}TJÄNSTER{R}")
+def ago(t):
+    s = max(0, time.time() - (t or 0))
+    return "nyss" if s < 60 else f"{int(s // 60)} min" if s < 3600 else f"{int(s // 3600)} h" if s < 86400 else f"{int(s // 86400)} d"
+
+
+def bar(p, w, hot=90):
+    p = max(0.0, min(100.0, float(p or 0)))
+    n = round(w * p / 100)
+    col = RED if p >= hot else L
+    return col + "█" * n + D + "░" * (w - n) + R
+
+
+def up_text(up):
+    up = int(up or 0)
+    if up >= 86400:
+        return f"{up // 86400} d {up % 86400 // 3600} h"
+    if up >= 3600:
+        return f"{up // 3600} h {up % 3600 // 60} min"
+    return f"{max(1, up // 60)} min"
+
+
+def head(t):
+    return f"{L}{B}{' '.join(t)}{R}"
+
+
+# ---------- delarna ----------
+
+def part_brand(s, width):
+    """Loggan och XHU GAMING SERVER – stor om det får plats, annars den lilla."""
+    rows = []
+    if ART and width >= 46 + 2 + max(vlen(x) for x in ART["word_a"]):
+        emb, wa, wb = ART["emblem"], ART["word_a"], ART["word_b"]
+        right = [""] + wa + [""] + wb + [""]
+        info = []
+        ips = s.get("ips") or []
+        if ips:
+            info.append(f"{G}Webbsida{R}  {W}{B}http://{ips[0]}:8484{R}  {G}eller http://{s.get('hostname', 'xhu-server')}.local:8484{R}")
+        else:
+            info.append(f"{G}Nätverk{R}   {Y}Inte ansluten – koppla in nätverkskabeln{R}")
+        info.append(f"{G}Namn{R}      {W}{s.get('name', '')}{R}")
+        right += info
+        for i in range(max(len(emb), len(right))):
+            a = emb[i] if i < len(emb) else ""
+            b = right[i] if i < len(right) else ""
+            rows.append(pad(a, 46) + b)
+        return rows
+    # liten variant
+    for i, line in enumerate(SMALL_LOGO):
+        extra = ""
+        if i == 2:
+            extra = f"   {W}{B}GAMING {L}SERVER{R}"
+        elif i == 3:
+            extra = f"   {G}{s.get('name', '')}{R}"
+        rows.append(f"{L}{B}{line}{R}{extra}")
+    ips = s.get("ips") or []
+    rows.append("")
+    rows.append(f"{G}Webbsida{R}  {W}{B}http://{ips[0]}:8484{R}" if ips else f"{G}Nätverk{R}  {Y}Inte ansluten{R}")
+    return rows
+
+
+def part_code(s):
+    c = s.get("code")
+    if not c:
+        return []
+    left = int(s.get("code_left") or 0)
+    big = f"{L}{B}{' '.join(c[:3])}   {' '.join(c[3:])}{R}"
+    return [head("PARNINGSKOD"),
+            f"{big}   {G}ny om {left // 60}:{left % 60:02d}{R}",
+            f"{G}Skriv koden i xhu Portal → xhu Server på speldatorn, eller på webbsidan i mobilen.{R}"]
+
+
+def part_status(s, w):
+    out = [head("STATUS")]
+    bw = max(10, min(30, w - 34))
+
+    def line(name, val, p=None, sub="", hot=90):
+        b_ = bar(p, bw, hot) if p is not None else " " * bw
+        out.append(f"{G}{name:<11}{R}{W}{B}{val:>9}{R}  {b_}  {G}{sub}{R}")
+    if s.get("cpu") is not None:
+        line("Processor", f"{round(s['cpu'])} %", s["cpu"], f"{s.get('cores', '?')} trådar · {float(s.get('load') or 0):.2f}")
+    elif s.get("load") is not None:
+        line("Belastning", f"{s['load']:.2f}")
+    if s.get("temp") is not None:
+        line("Temperatur", f"{round(s['temp'])} °C", s["temp"], "varm – rensa fläktarna" if s["temp"] >= 85 else "processorn", 85)
+    m = s.get("mem") or {}
+    if m.get("total"):
+        p = 100 * m["used"] / m["total"]
+        line("Minne", f"{round(p)} %", p, f"{human(m['used'])} av {human(m['total'])}")
+    for d in (s.get("disks") or [])[:2]:
+        if d.get("total"):
+            line("Disk" if d is s["disks"][0] else "", human(d["free"]), 100 * d["used"] / d["total"], f"ledigt av {human(d['total'])}")
+    g = s.get("gpu")
+    if g:
+        line("Grafikkort", f"{g.get('util', 0)} %", g.get("util", 0), f"{g.get('name', '')} · {g.get('temp', '?')} °C")
+    if s.get("uptime") is not None:
+        bt = s.get("battery")
+        st = {"Charging": "laddar", "Full": "fullt", "Discharging": "går på batteri"}.get((bt or {}).get("status"), (bt or {}).get("status", ""))
+        line("Igång", up_text(s["uptime"]), None, f"batteri {bt['percent']} % · {st}" if bt else "")
+    return out
+
+
+def part_services(s, w):
+    sv = s.get("services")
+    out = [head("TJÄNSTER OCH ADRESSER")]
     if sv is None:
-        lines.append(f"  {G}Serverprogrammet svarar inte just nu.{R}")
-    for x in [y for y in (sv or []) if y["name"] != "Webbsida"]:
-        col = L if x["state"] == "på" else Y if x["state"] in ("startar", "pågår") else RED if x["state"] == "fel" else G
-        name = (x["name"] + " " * 20)[:20]
-        addr = x["addr"] or "–"
-        lines.append(f"  {col}●{R} {W}{name}{R} {B}{addr}{R}  {G}{x['state']}{R}")
+        out.append(f"{Y}Serverprogrammet svarar inte just nu – försöker igen …{R}")
+        return out
+    sv = [x for x in sv if x.get("name") != "Webbsida"]
+    if not sv:
+        out.append(f"{G}Inga appar än – installera i xhu Server → Appar.{R}")
+    nw = 26
+    for x in sv:
+        st = x.get("state", "")
+        col = L if st == "på" else Y if st in ("startar", "pågår") else RED if st == "fel" else G
+        name = x.get("name", "")
+        out.append(f"{col}●{R} {W}{B}{pad(name, nw)}{R}{G}{st:>8}{R}  " + ((L if st == "på" else G) + (x.get("addr") or "–") + R))
         if x.get("hint"):
-            lines.append(f"{' ' * 25}{G}{x['hint'][:cols - 30]}{R}")
-    lines.append("")
-    lines.append(f"  {G}" + "─" * min(cols - 4, 70) + R)
+            out.append(f"  {G}{cut(x['hint'], w - 4)}{R}")
+    return out
+
+
+def part_devices(s, w, n=6):
+    devs = s.get("devices") or []
+    out = [head("ENHETER")]
+    if not devs:
+        out.append(f"{G}Inga parade enheter än.{R}")
+    for x in devs[:n]:
+        on = time.time() - x.get("seen", 0) < 40
+        right = ("spelar " + x["game"]) if on and x.get("gaming") and x.get("game") else "ansluten" if on else "senast " + ago(x.get("seen"))
+        out.append(f"{L + '●' if on else G + '○'}{R} {W}{pad(x.get('name', '?'), 24)}{R}{G}{right}{R}")
+    return out
+
+
+def part_events(s, w, n=6):
+    ev = list(reversed(s.get("events") or []))[:n]
+    out = [head("SENASTE")]
+    if not ev:
+        out.append(f"{G}Inget nytt.{R}")
+    for e in ev:
+        col = Y if e.get("kind") == "warn" else W
+        body = f"  {G}{e['body']}{R}" if e.get("body") else ""
+        out.append(f"{G}{ago(e.get('time')):>6}{R}  {col}{B}{e.get('title', '')}{R}{body}")
+    return out
+
+
+def part_keys():
     keys = [] if TTY == "tty1" else [f"{L}Alt+F1{R}{G} grafisk skärm"]
-    keys += [f"{L}Alt+F3{R}{G} logga in", f"{L}Strömknappen{R}{G} stäng av säkert"]
-    lines.append(f"  {G}" + "   ·   ".join(keys) + R)
-    return "\n".join(lines)
+    keys += [f"{L}Ctrl+Alt+F3{R}{G} logga in", f"{L}Strömknappen{R}{G} stäng av säkert (en gång)",
+             f"{L}xhu hjälp{R}{G} kommandon när du är inloggad"]
+    return f"{G}" + "   ·   ".join(keys) + R
+
+
+def columns(left, right, lw, gap=4):
+    out = []
+    for i in range(max(len(left), len(right))):
+        a = left[i] if i < len(left) else ""
+        b = right[i] if i < len(right) else ""
+        out.append(pad(a, lw) + " " * gap + b)
+    return out
+
+
+def screen():
+    size = shutil.get_terminal_size((100, 30))
+    cols, rows = size.columns, size.lines
+    s = kiosk() or fallback()
+    m = 2                                   # marginal
+    w = cols - 2 * m
+    body = []
+    body += part_brand(s, w)
+    body.append("")
+    body.append(D + "─" * w + R)
+    if w >= 150:
+        lw = min(78, int(w * 0.44))
+        left = part_code(s) + [""] + part_status(s, lw) + [""] + part_devices(s, lw, 5)
+        right = part_services(s, w - lw - 4) + [""] + part_events(s, w - lw - 4, 6)
+        body += columns(left, right, lw)
+    else:
+        body += part_code(s) + [""] + part_status(s, w) + [""] + part_services(s, w) + [""] + part_devices(s, w, 4) + [""] + part_events(s, w, 4)
+    # rymmer inte skärmen allt, kortas mitten – tangenterna längst ner syns alltid
+    room = rows - 3
+    if len(body) > room:
+        body = body[:room]
+    body += [""] * (room - len(body))
+    body.append(D + "─" * w + R)
+    t = time.localtime()
+    clock = f"{W}{B}{time.strftime('%H:%M', t)}{R}"
+    body.append(pad(part_keys(), w - 7) + " " + clock)
+    return "\033[H" + "\n".join(" " * m + cut(x, w) + "\033[K" for x in body) + "\033[J"
 
 
 def main():
-    sys.stdout.write("\033[?25l")
+    sys.stdout.write("\033[?25l\033[2J")
     while True:
         try:
             sys.stdout.write(screen())
@@ -134,7 +318,7 @@ def main():
             pass
         if os.environ.get("XHU_CONSOLE_ONCE"):
             return
-        time.sleep(5)
+        time.sleep(3)
 
 
 if __name__ == "__main__":
