@@ -26,11 +26,21 @@
     </div>
     <div class="crumbs" id="crumbs"></div>
     <div class="ctrl">
-      <button class="lime" id="upb">Ladda upp</button><button id="mk">Ny mapp</button><button id="re">Uppdatera</button>
+      <button class="lime" id="upb">Ladda upp</button><button id="mk">Ny mapp</button><button id="re">Uppdatera</button><button id="selb">Markera</button>
       <input type="file" id="upf" multiple hidden>
     </div>
     <div id="ups"></div>
     <div id="list"></div>
+  </div>
+  <div id="selbar" class="selbar" hidden>
+    <span id="selcount">0 markerade</span>
+    <button class="lime" id="selzip">Zip</button><button id="selall">Alla</button><button class="danger" id="seldel">Radera</button><button id="selx">Klar</button>
+  </div>
+  <div id="viewer" class="viewer" hidden>
+    <div class="vtop"><button id="vx" aria-label="Stäng">✕</button><span id="vname"></span><button id="vshare">Dela</button><button class="lime" id="vdl">Ladda ner</button></div>
+    <div class="vbody" id="vbody"></div>
+    <button class="vnav vprev" id="vprev" aria-label="Föregående">‹</button><button class="vnav vnext" id="vnext" aria-label="Nästa">›</button>
+    <div class="vcount" id="vcount"></div>
   </div>
   <p class="muted">Samma filer som du når med SFTP: Media, Klipp, Backup, USB-diskarna och Delat lager. Uppladdade filer skriver aldrig över något – finns namnet redan får den nya filen (2) i slutet.</p>
 </main>

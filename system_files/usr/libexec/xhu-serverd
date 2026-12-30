@@ -28,6 +28,7 @@ import collections
 import hashlib
 import hmac
 import json
+import mimetypes
 import os
 import platform
 import re
@@ -47,7 +48,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.17.0"   # höj vid varje ny funktion: 0.17.0 = ny textskärm med stor logga och samma info som den grafiska
+VERSION = "0.18.0"   # höj vid varje ny funktion: 0.18.0 = Filer: visa bilder, filmer, musik och dokument direkt, markera flera och ladda ner som zip
 PORT = int(os.environ.get("XHU_SERVER_PORT", "8484"))
 TLS_PORT = int(os.environ.get("XHU_SERVER_TLS_PORT", "8443"))
 # Cloudflare Tunnel lämnar trafiken här (bara på 127.0.0.1). Den räknas aldrig som serverns egen skärm.
@@ -1811,7 +1812,117 @@ class H(BaseHTTPRequestHandler):
     def query(self):
         return {k: v[0] for k, v in urllib.parse.parse_qs(self.path.partition("?")[2]).items()}
 
+    def send_range(self, p):
+        """Skickar en fil med stöd för Range, så att filmer och musik kan spelas och spolas i webbläsaren."""
+        try:
+            size = os.path.getsize(p)
+            f = open(p, "rb")
+        except OSError:
+            return self.send(404, {"error": "Filen finns inte"})
+        start, end = 0, size - 1
+        m = re.match(r"bytes=(\d*)-(\d*)$", self.headers.get("Range") or "")
+        if m and size:
+            if m.group(1):
+                start = int(m.group(1))
+                end = min(int(m.group(2)), size - 1) if m.group(2) else size - 1
+            elif m.group(2):
+                start = max(0, size - int(m.group(2)))
+            if start > end or start >= size:
+                f.close()
+                self.send_response(416)
+                self.send_header("Content-Range", f"bytes */{size}")
+                self.end_headers()
+                return
+        ctype = mimetypes.guess_type(p)[0] or "application/octet-stream"
+        # webbsidor, SVG och skript från diskarna får aldrig köras på serverns adress – de visas som text
+        if ctype in ("text/html", "application/xhtml+xml", "image/svg+xml", "application/xml", "text/xml",
+                     "application/javascript", "text/javascript"):
+            ctype = "text/plain; charset=utf-8"
+        elif ctype.startswith("text/"):
+            ctype += "; charset=utf-8"
+        self.send_response(206 if m else 200)
+        self.send_header("Content-Type", ctype)
+        self.send_header("X-Content-Type-Options", "nosniff")
+        if ctype != "application/pdf":
+            self.send_header("Content-Security-Policy", "default-src 'none'; img-src 'self'; media-src 'self'; style-src 'unsafe-inline'; sandbox")
+        self.send_header("Accept-Ranges", "bytes")
+        self.send_header("Content-Length", str(end - start + 1))
+        if m:
+            self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+        self.send_header("Content-Disposition", "inline; filename*=UTF-8''" + urllib.parse.quote(os.path.basename(p)))
+        self.send_header("Cache-Control", "private, max-age=600")
+        self.end_headers()
+        with f:
+            f.seek(start)
+            left = end - start + 1
+            try:
+                while left > 0:
+                    b = f.read(min(1024 * 1024, left))
+                    if not b:
+                        break
+                    self.wfile.write(b)
+                    left -= len(b)
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+
+    def send_zip(self, paths, name):
+        """Packar markerade filer och mappar till en zip-fil medan den laddas ner (utan att spara något på servern)."""
+        import zipfile
+
+        class Out:
+            def __init__(self, w):
+                self.w, self.n = w, 0
+
+            def write(self, b):
+                self.w.write(b)
+                self.n += len(b)
+                return len(b)
+
+            def tell(self):
+                return self.n
+
+            def flush(self):
+                self.w.flush()
+
+        self.send_response(200)
+        self.send_header("Content-Type", "application/zip")
+        self.send_header("Content-Disposition", "attachment; filename*=UTF-8''" + urllib.parse.quote(name))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Connection", "close")
+        self.end_headers()
+        self.close_connection = True
+        try:
+            with zipfile.ZipFile(Out(self.wfile), "w", zipfile.ZIP_STORED, allowZip64=True) as z:
+                for p in paths:
+                    base = os.path.dirname(os.path.normpath(p))
+                    if os.path.isdir(p):
+                        for top, dirs, files in os.walk(p):
+                            dirs[:] = [x for x in dirs if not x.startswith(".") and x not in FIDX_SKIP]
+                            for fn in files:
+                                if fn.startswith("."):
+                                    continue
+                                full = os.path.join(top, fn)
+                                try:
+                                    z.write(full, os.path.relpath(full, base))
+                                except OSError:
+                                    pass
+                    else:
+                        z.write(p, os.path.basename(p))
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
     def web_get(self, path):
+        if path.startswith("/api/files/v/"):
+            # visa/spela i webbläsaren: samma länk kan användas om och om igen i 30 min (filmer hoppar i filen)
+            tk = dl_tickets.get(path.split("/")[4] if len(path.split("/")) > 4 else "")
+            if not tk or time.time() > tk["until"] or tk.get("kind") != "view":
+                return self.send(404, {"error": "Länken har gått ut – öppna filen igen."})
+            return self.send_range(tk["path"])
+        if path.startswith("/api/files/zip/"):
+            tk = dl_tickets.pop(path.split("/")[4] if len(path.split("/")) > 4 else "", None)
+            if not tk or time.time() > tk["until"] or tk.get("kind") != "zip":
+                return self.send(404, {"error": "Länken har gått ut – försök igen."})
+            return self.send_zip(tk["paths"], tk["name"])
         if path.startswith("/api/files/dl/"):
             tk = dl_tickets.pop(path.rsplit("/", 1)[1], None)
             if not tk or time.time() > tk["until"]:
@@ -1897,8 +2008,28 @@ class H(BaseHTTPRequestHandler):
             if not p or not os.path.isfile(p):
                 return self.send(404, {"error": "Filen finns inte"})
             tk = secrets.token_urlsafe(24)
+            for k_ in [k for k, v in dl_tickets.items() if time.time() > v["until"]]:
+                dl_tickets.pop(k_, None)
+            name = urllib.parse.quote(os.path.basename(p))
+            if data.get("view"):
+                dl_tickets[tk] = {"path": p, "until": time.time() + 1800, "kind": "view"}
+                return self.send(200, {"url": f"/api/files/v/{tk}/{name}", "mime": mimetypes.guess_type(p)[0] or "application/octet-stream"})
             dl_tickets[tk] = {"path": p, "until": time.time() + 120}
             return self.send(200, {"url": "/api/files/dl/" + tk})
+        if path == "/api/files/zipticket":
+            paths = data.get("paths") or []
+            if not isinstance(paths, list) or not paths or len(paths) > 500:
+                return self.send(400, {"error": "Markera 1–500 filer eller mappar."})
+            full = []
+            for r_ in paths:
+                p = files_path(r_)
+                if not p or not os.path.exists(p) or os.path.normpath(p) == os.path.normpath(FILER):
+                    return self.send(404, {"error": f"Finns inte: {r_}"})
+                full.append(p)
+            tk = secrets.token_urlsafe(24)
+            nm = (os.path.basename(full[0]) if len(full) == 1 else "xhu-filer") + ".zip"
+            dl_tickets[tk] = {"paths": full, "until": time.time() + 120, "kind": "zip", "name": nm}
+            return self.send(200, {"url": f"/api/files/zip/{tk}/{urllib.parse.quote(nm)}"})
         if path == "/api/files/op":
             try:
                 res = files_op(data)

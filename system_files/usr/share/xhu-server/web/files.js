@@ -13,7 +13,8 @@ function msg(t) { $('msg').textContent = t || ''; $('msg').hidden = !t; }
 function human(n) { n = +n || 0; for (const u of ['B', 'kB', 'MB', 'GB', 'TB']) { if (n < 1000 || u === 'TB') return (n >= 100 || u === 'B' ? n.toFixed(0) : n.toFixed(1)).replace('.', ',') + ' ' + u; n /= 1000; } }
 const ICON = (e) => e.dir ? '📁' : /\.(mp4|mkv|avi|mov|webm|ts)$/i.test(e.name) ? '🎬' : /\.(jpe?g|png|gif|webp|heic)$/i.test(e.name) ? '🖼️'
   : /\.(mp3|flac|wav|m4a|ogg)$/i.test(e.name) ? '🎵' : /\.(zip|7z|rar|tar|gz|zst)$/i.test(e.name) ? '📦' : '📄';
-let cur = decodeURIComponent(location.hash.slice(1) || '/'), ro = false;
+let cur = decodeURIComponent(location.hash.slice(1) || '/'), ro = false, shown = [], selMode = false;
+const selected = new Set();
 
 async function load(p) {
   if (!token) { msg('Den här enheten är inte parad. Gå tillbaka och para ihop först.'); return; }
@@ -29,11 +30,16 @@ async function load(p) {
   const list = $('list'); list.replaceChildren();
   if (cur !== '/') { const up = el('div', 'frow'); up.append(el('span', 'ic', '↩'), el('span', 'nm', '..')); up.onclick = () => load(cur.replace(/\/[^/]+$/, '') || '/'); list.append(up); }
   if (!r.j.entries.length) list.append(el('p', 'muted', 'Mappen är tom.'));
-  for (const e of r.j.entries) {
-    const row = el('div', 'frow'); const path = (cur === '/' ? '' : cur) + '/' + e.name;
-    row.append(el('span', 'ic', ICON(e)), el('span', 'nm', e.name),
+  shown = r.j.entries.map((e) => ({ ...e, path: (cur === '/' ? '' : cur) + '/' + e.name }));
+  for (const e of shown) {
+    const row = el('div', 'frow'); const path = e.path;
+    const cb = el('input', 'fsel'); cb.type = 'checkbox'; cb.checked = selected.has(path); cb.hidden = !selMode;
+    cb.onclick = (ev) => { ev.stopPropagation(); toggleSel(path, cb.checked, row); };
+    row.classList.toggle('sel', selected.has(path));
+    row.append(cb, el('span', 'ic', ICON(e)), el('span', 'nm', e.name),
       el('span', 'meta', e.dir ? '' : human(e.size) + ' · ' + new Date(e.mtime * 1000).toLocaleDateString('sv-SE')));
-    row.onclick = () => e.dir ? load(path) : sheet(e, path);
+    row.onclick = () => { if (selMode) { cb.checked = !cb.checked; toggleSel(path, cb.checked, row); return; }
+      if (e.dir) load(path); else if (viewable(e.name)) openViewer(e, shown); else sheet(e, path); };
     if (e.dir) row.oncontextmenu = (ev) => { ev.preventDefault(); sheet(e, path); };
     if (e.dir) { const more = el('span', 'meta', '⋯'); more.onclick = (ev) => { ev.stopPropagation(); sheet(e, path); }; row.append(more); }
     list.append(row);
@@ -44,7 +50,8 @@ function sheet(e, path, folder) {
   closeSheet();
   const s = el('div', 'sheet'); s.append(el('h3', null, e.name), el('div', 'muted', e.dir ? 'Mapp' : human(e.size)));
   const c = el('div', 'ctrl'); const b = (t, cls, fn) => { const x = el('button', cls, t); x.onclick = fn; c.append(x); };
-  if (!e.dir) b('Ladda ner', 'lime', async () => {
+  if (!e.dir && viewable(e.name)) b('Visa', 'lime', () => { closeSheet(); openViewer({ ...e, path }, [{ ...e, path }]); });
+  if (!e.dir) b('Ladda ner', viewable(e.name) ? '' : 'lime', async () => {
     const r = await api('/api/files/ticket', { path }); if (!r.ok) { msg(r.j.error); return; }
     const a = el('a'); a.href = r.j.url; a.download = e.name; document.body.append(a); a.click(); a.remove(); closeSheet();
   });
@@ -97,13 +104,85 @@ async function search() {
     const row = el('div', 'frow'); const left = el('span', 'nm');
     left.append(el('b', null, e.name), el('div', 'where', e.folder));
     row.append(el('span', 'ic', KICON[e.kind] || '📄'), left, el('span', 'meta', e.dir ? '' : human(e.size)));
-    row.onclick = () => { if (e.dir) { $('fq').value = ''; load(e.path); } else sheet({ name: e.name, dir: false, size: e.size }, e.path, e.folder); };
+    row.onclick = () => { if (e.dir) { $('fq').value = ''; load(e.path); } else if (viewable(e.name)) openViewer(e, r.j.items.filter((x) => !x.dir)); else sheet({ name: e.name, dir: false, size: e.size }, e.path, e.folder); };
     list.append(row);
   }
 }
 $('fq').addEventListener('input', () => { clearTimeout(sTimer); sTimer = setTimeout(search, 250); });
 $('fq').addEventListener('search', () => { if (!$('fq').value) load(cur); });
 $('ft').addEventListener('change', () => { if (searching()) search(); });
+
+// ---------- markera flera ----------
+function updSel() {
+  $('selbar').hidden = !selMode; $('selcount').textContent = `${selected.size} markerade`;
+  $('selzip').disabled = !selected.size; $('seldel').disabled = !selected.size || ro;
+  $('selb').textContent = selMode ? 'Avsluta' : 'Markera';
+  document.body.classList.toggle('selmode', selMode);
+}
+function toggleSel(path, on, row) { if (on) selected.add(path); else selected.delete(path); row?.classList.toggle('sel', on); updSel(); }
+function setSel(on) { selMode = on; if (!on) selected.clear(); for (const c of document.querySelectorAll('.fsel')) { c.hidden = !on; c.checked = false; }
+  for (const r of document.querySelectorAll('.frow.sel')) r.classList.remove('sel'); updSel(); }
+$('selb').onclick = () => setSel(!selMode);
+$('selx').onclick = () => setSel(false);
+$('selall').onclick = () => { for (const e of shown) selected.add(e.path); for (const c of document.querySelectorAll('.fsel')) c.checked = true;
+  for (const r of document.querySelectorAll('#list .frow')) if (r.querySelector('.fsel')) r.classList.add('sel'); updSel(); };
+$('selzip').onclick = async () => {
+  const r = await api('/api/files/zipticket', { paths: [...selected] }); if (!r.ok) { msg(r.j.error); return; }
+  const a = el('a'); a.href = r.j.url; document.body.append(a); a.click(); a.remove(); setSel(false);
+};
+$('seldel').onclick = async () => {
+  const n = selected.size; if (!confirm(`Radera ${n} markerade? Mappar raderas med allt i dem. Det går inte att ångra.`)) return;
+  for (const p of [...selected]) { const r = await api('/api/files/op', { op: 'delete', path: p }); if (!r.ok) { msg(r.j.error); break; } }
+  setSel(false); load(cur);
+};
+
+// ---------- visa bilder, filmer, musik och dokument direkt ----------
+const IMG = /\.(jpe?g|png|gif|webp|bmp|avif|heic)$/i, VID = /\.(mp4|m4v|mov|webm|mkv)$/i, AUD = /\.(mp3|m4a|aac|flac|wav|ogg|opus)$/i, DOC = /\.(pdf|txt|md|log|nfo|srt|json|csv)$/i;
+function viewable(n) { return IMG.test(n) || VID.test(n) || AUD.test(n) || DOC.test(n); }
+let vlist = [], vi = 0, vcur = null;
+async function openViewer(e, list) {
+  vlist = list.filter((x) => !x.dir && viewable(x.name)); vi = Math.max(0, vlist.findIndex((x) => x.path === e.path));
+  $('viewer').hidden = false; document.body.style.overflow = 'hidden'; await showV();
+}
+async function showV() {
+  const e = vlist[vi]; if (!e) return; vcur = e;
+  $('vname').textContent = e.name; $('vcount').textContent = vlist.length > 1 ? `${vi + 1} / ${vlist.length}` : '';
+  $('vprev').hidden = $('vnext').hidden = vlist.length < 2;
+  const b = $('vbody'); b.replaceChildren(el('div', 'muted', 'Laddar …'));
+  const r = await api('/api/files/ticket', { path: e.path, view: true });
+  if (vcur !== e) return;
+  if (!r.ok) { b.replaceChildren(el('div', 'muted', r.j.error || 'Kunde inte öppna filen.')); return; }
+  e.url = r.j.url; let m;
+  if (IMG.test(e.name)) { m = el('img'); m.alt = e.name; }
+  else if (VID.test(e.name)) { m = el('video'); m.controls = true; m.playsInline = true; m.autoplay = true; }
+  else if (AUD.test(e.name)) { m = el('audio'); m.controls = true; m.autoplay = true; }
+  else { m = el('iframe'); m.title = e.name; }
+  m.src = r.j.url; m.onerror = () => { if (VID.test(e.name)) b.append(el('p', 'muted', 'Webbläsaren kan inte spela den här filmen (t.ex. MKV med fel ljud). Ladda ner den eller öppna den i XHU Media Server.')); };
+  b.replaceChildren(m);
+  // nästa bild laddas i förväg, så att det går fort att bläddra
+  const nx = vlist[vi + 1]; if (nx && IMG.test(nx.name) && !nx.url) api('/api/files/ticket', { path: nx.path, view: true }).then((q) => { if (q.ok) { nx.url = q.j.url; new Image().src = q.j.url; } });
+}
+function closeV() { $('viewer').hidden = true; $('vbody').replaceChildren(); document.body.style.overflow = ''; vcur = null; }
+$('vx').onclick = closeV;
+$('vprev').onclick = () => { vi = (vi - 1 + vlist.length) % vlist.length; showV(); };
+$('vnext').onclick = () => { vi = (vi + 1) % vlist.length; showV(); };
+addEventListener('keydown', (ev) => { if ($('viewer').hidden) return; if (ev.key === 'Escape') closeV(); if (ev.key === 'ArrowLeft') $('vprev').click(); if (ev.key === 'ArrowRight') $('vnext').click(); });
+let tx = null;
+$('vbody').addEventListener('touchstart', (ev) => { tx = ev.touches[0].clientX; }, { passive: true });
+$('vbody').addEventListener('touchend', (ev) => { if (tx == null || vlist.length < 2) return; const dx = ev.changedTouches[0].clientX - tx; tx = null;
+  if (Math.abs(dx) > 60 && IMG.test(vcur?.name || '')) (dx < 0 ? $('vnext') : $('vprev')).click(); }, { passive: true });
+$('vdl').onclick = async () => { const e = vcur; if (!e) return;
+  const r = await api('/api/files/ticket', { path: e.path }); if (!r.ok) { msg(r.j.error); return; }
+  const a = el('a'); a.href = r.j.url; a.download = e.name; document.body.append(a); a.click(); a.remove(); };
+$('vshare').onclick = async () => { const e = vcur; if (!e || !e.url) return;
+  try {
+    if ((e.size || 0) > 150e6) { alert('Filen är för stor för att dela direkt – ladda ner den först.'); return; }
+    const blob = await (await fetch(e.url)).blob();
+    const f = new File([blob], e.name, { type: blob.type });
+    if (navigator.canShare && navigator.canShare({ files: [f] })) await navigator.share({ files: [f], title: e.name });
+    else alert('Den här webbläsaren kan inte dela filer direkt – använd Ladda ner.');
+  } catch (err) { if (err && err.name !== 'AbortError') alert('Det gick inte att dela filen.'); }
+};
 
 window.addEventListener('hashchange', () => { const p = decodeURIComponent(location.hash.slice(1) || '/'); if (p !== cur) load(p); });
 load(cur);
