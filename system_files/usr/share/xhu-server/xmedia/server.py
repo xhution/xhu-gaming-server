@@ -34,7 +34,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
-VERSION = "3.2.0"
+VERSION = "3.2.1"
 HERE = Path(__file__).resolve().parent
 NAME = os.environ.get("XMS_NAME", "").strip() or "XHU Media Server"
 PORT = int(os.environ.get("XMS_PORT", "8090") or 8090)
@@ -54,7 +54,7 @@ DOC = {".pdf", ".txt", ".md", ".doc", ".docx", ".odt", ".rtf", ".xls", ".xlsx", 
 THUMBS = Path(os.environ.get("XMS_THUMBS", "/thumbs" if Path("/thumbs").is_dir() else "/tmp/xms-thumbs"))
 FFMPEG = shutil.which("ffmpeg")
 THUMB_SIZES = (160, 240, 360, 520)
-thumb_sem = threading.Semaphore(2)     # gamla laptopen: högst två bilder åt gången
+thumb_sem = threading.Semaphore(3)     # gamla laptopen: högst tre bilder åt gången
 MIME = {".mkv": "video/x-matroska", ".flac": "audio/flac", ".ts": "video/mp2t", ".m2ts": "video/mp2t",
         ".m4v": "video/mp4", ".opus": "audio/ogg", ".webm": "video/webm", ".wma": "audio/x-ms-wma",
         ".wmv": "video/x-ms-wmv", ".avi": "video/x-msvideo"}
@@ -223,7 +223,7 @@ def thumb(f, size):
     out = THUMBS / key[:2] / (key + ".jpg")
     if out.exists():
         return out
-    if not thumb_sem.acquire(timeout=20):
+    if not thumb_sem.acquire(timeout=45):
         return None
     try:
         if out.exists():

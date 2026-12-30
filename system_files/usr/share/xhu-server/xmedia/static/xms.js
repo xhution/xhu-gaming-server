@@ -26,6 +26,8 @@ async function status() {
       const d = el("div", "stat" + (k === "Adress" ? " wide" : "")); d.append(el("span", "lbl", k), el("b", "", v)); st.append(d);
     });
     if (!$("tabs").children.length) tabs(j.libraries);
+    const th = $("thumbnote");
+    if (th) th.hidden = j.thumbs !== false;
     setLive(j.live);
   } catch (e) { setLive(false); }
 }
@@ -99,8 +101,15 @@ function preview(it, big) {
   const icon = () => { box.replaceChildren(el("span", "ic", ICON[it.type] || ICON.other)); };
   if (it.thumb) {
     const img = el("img"); img.loading = "lazy"; img.decoding = "async"; img.alt = "";
-    img.src = `${it.thumb}?s=${big ? Math.min(520, VIEW.size * 2) : 160}`;
-    img.onerror = () => { if (it.type === "image" && img.src.indexOf(it.url) < 0) { img.onerror = icon; img.src = it.url; } else icon(); };
+    const src = `${it.thumb}?s=${big ? Math.min(520, VIEW.size * 2) : 160}`;
+    let tries = 0;
+    img.src = src;
+    // servern gör miniatyrerna en i taget på den gamla laptopen – är den upptagen försöker vi igen en stund senare
+    img.onerror = () => {
+      if (statusData && statusData.thumbs === false) { if (it.type === "image") { img.onerror = icon; img.src = it.url; } else icon(); return; }
+      if (++tries <= 4) { setTimeout(() => { if (img.isConnected) img.src = src + "&r=" + tries; }, [2500, 6000, 15000, 40000][tries - 1]); return; }
+      if (it.type === "image") { img.onerror = icon; img.src = it.url; } else icon();
+    };
     box.append(img);
     if (it.type === "video") box.append(el("span", "play", "▶"));
   } else icon();

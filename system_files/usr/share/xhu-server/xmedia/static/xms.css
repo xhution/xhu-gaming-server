@@ -88,3 +88,11 @@ select{background:#0f0f0f;border:1px solid var(--line);color:#f2f2f2;border-radi
 @media(max-width:600px){.row{grid-template-columns:44px 1fr}.row .sz{grid-column:2;margin-top:-8px}.row .dt{display:none}}
 .tile{padding:10px}
 @media(max-width:600px){.tools select{flex:1}.size input{width:120px}}
+
+.pv .ic,.tile .ic,.row .ic{font-family:"Segoe UI Emoji","Apple Color Emoji","Noto Color Emoji",sans-serif}
+.size input[type=range]{-webkit-appearance:none;appearance:none;height:22px;background:transparent;border:0;padding:0;margin:0}
+.size input[type=range]::-webkit-slider-runnable-track{height:6px;background:#2a2a2a;border-radius:6px}
+.size input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:18px;height:18px;border-radius:50%;background:var(--lime);margin-top:-6px;border:0}
+.size input[type=range]::-moz-range-track{height:6px;background:#2a2a2a;border-radius:6px}
+.size input[type=range]::-moz-range-thumb{width:18px;height:18px;border-radius:50%;background:var(--lime);border:0}
+.note{background:#15190a;border:1px solid #2c3a0a;color:#d9f2a0;border-radius:10px;padding:10px 12px;margin-bottom:12px;font-size:13px}
