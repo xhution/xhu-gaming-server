@@ -119,6 +119,7 @@ async function loadApps() {
     else {
       if (a.state === 'på' && a.open && a.open.startsWith('http')) { const l = el('a', 'lime', 'Öppna'); l.href = a.open; l.target = '_blank'; l.rel = 'noopener'; b.append(l); }
       if (a.state === 'på' && a.panel) { const l = el('a', 'lime', 'CS2-panel'); l.href = a.panel; l.target = '_blank'; l.rel = 'noopener'; b.append(l); }
+      if (a.panel_hint) w.append(el('div', 'job', '🔒 ' + a.panel_hint));
       if (a.state === 'på' && a.open && a.open.startsWith('steam:')) b.append(el('span', 'muted', 'Anslut i CS2: connect ' + a.open.replace('steam://connect/', '')));
       for (const c of a.commands || []) btn(c.label, '', () => act(a.id, 'cmd', { cmd: c.id }));
       if (a.settings.length || a.data_app) btn('Inställningar', '', () => showForm(w, a, 'settings'));

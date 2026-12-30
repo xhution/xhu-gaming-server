@@ -914,6 +914,8 @@ def apps_list(host):
             state, inner = "väntar", f"Väntar på disken {place_name(pvid)} – sätt i den, så startar appen."
         res.append({"id": aid, "name": a["name"], "desc": a["desc"], "state": state, "job": app_jobs.get(aid),
                     "status": inner, "progress": prog, "panel": a["panel"].replace("{host}", host) if a.get("panel") and (st or {}).get("CC_PASSWORD") and on else "",
+                    "panel_hint": ("Sätt Lösenord till CS2-panelen under Inställningar (minst 10 tecken) så startar panelen."
+                                   if a.get("panel") and st is not None and not (st or {}).get("CC_PASSWORD") else ""),
                     "place": pvid, "place_name": place_name(pvid), "data_app": bool(a.get("data")),
                     "place_gb": (st or {}).get("_place_gb", 0), "commands": [{"id": c["id"], "label": c["label"]} for c in a.get("commands", [])] if on else [],
                     "open": a.get("open", "").replace("{host}", host), "note": a.get("note", ""),
