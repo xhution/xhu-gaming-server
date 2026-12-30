@@ -20,8 +20,8 @@ bar_fill.original = Image("bar-fill.png");
 bar_fill.sprite = Sprite();
 bar_fill.sprite.SetPosition(cx - bar_bg.image.GetWidth() / 2, bar_y, 2);
 
-# Text under stapeln
-title.image = Image.Text("X H U   G A M I N G   S E R V E R", 0.95, 0.95, 0.95, 1, "Sans Bold 14");
+# Text under stapeln – en färdig bild, eftersom typsnitt inte alltid finns så tidigt i uppstarten
+title.image = Image("title.png");
 title.sprite = Sprite(title.image);
 title.sprite.SetPosition(cx - title.image.GetWidth() / 2, bar_y + 24, 1);
 
