@@ -2069,7 +2069,7 @@ class H(BaseHTTPRequestHandler):
             return self.web_post(path, data, ip)
         if path == "/api/pair":
             if self.via_tunnel and now() > pair_open[0]:
-                return self.send(403, {"error": "Utanför hemmet: tryck först på Para ihop en ny enhet i en enhet som redan är parad, och skriv koden den visar."})
+                return self.send(403, {"error": "Via internet måste en parad enhet släppa in den här först: öppna serverappen på en enhet som redan är parad (hemma eller via Tailscale), tryck Para ihop en ny enhet och skriv sedan in koden här inom 10 minuter."})
             with lock:
                 t = now()
                 if t < locked_until[0]:

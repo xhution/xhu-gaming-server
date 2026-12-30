@@ -449,9 +449,14 @@ function renderTunnel(t) {
   const box = $('tunnel'); if (!box || tunBusy || box.contains(document.activeElement)) return;
   box.replaceChildren();
   if (!t || !t.installed) { box.append(el('p', 'muted', 'Uppdatera servern för att få en egen adress.')); return; }
-  const go = async (body, msg) => { tunBusy = true; box.append(el('p', 'muted', msg));
+  const go = async (body, msg) => {
+    if (tunBusy) return;                       // ett klick i taget
+    tunBusy = true; document.activeElement?.blur();
+    for (const b of box.querySelectorAll('button')) b.disabled = true;
+    box.querySelector('.tunmsg')?.remove(); box.append(el('p', 'muted tunmsg', msg));
     const q = await api('/api/admin', { method: 'POST', body: JSON.stringify(body) }); tunBusy = false;
-    if (!q.ok) alert(q.j.error || 'Det gick inte'); setTimeout(refresh, 2500); };
+    if (!q.ok) { alert(q.j.error || 'Det gick inte'); renderTunnel(t); return; }
+    renderTunnel(q.j); setTimeout(refresh, 2500); };
   if (t.on) {
     const url = t.host ? 'https://' + t.host : '';
     const p = el('p', null, t.active ? '🌐 På – ' : '⏳ Startar – ');
