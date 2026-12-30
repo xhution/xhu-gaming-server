@@ -53,7 +53,7 @@ async function tick() {
   $('bat').textContent = s.battery ? `Batteri ${s.battery.percent} % · ${s.battery.status === 'Charging' ? 'laddar' : s.battery.status === 'Full' ? 'fullt' : s.battery.status === 'Discharging' ? 'går på batteri' : s.battery.status}` : 'Inget batteri';
   const dv = $('devs'); dv.replaceChildren();
   if (!s.devices.length) dv.append(el('div', 'muted', 'Inga parade enheter än.'));
-  for (const x of s.devices.slice(0, 6)) {
+  for (const x of s.devices.slice(0, 8)) {
     const on = Date.now() / 1000 - x.seen < 40;
     const row = el('div', 'item'); const left = el('span'); left.append(el('i', 'dot' + (on ? ' on' : '')), document.createTextNode(x.name));
     row.append(left, el('span', 'when', on ? (x.gaming ? 'spelar' : 'ansluten') : 'senast ' + ago(x.seen))); dv.append(row);

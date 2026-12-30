@@ -9,10 +9,11 @@
 <body>
 <div id="app">
   <aside>
-    <img src="logo.png" alt="" class="logo">
-    <div class="lbl">XHU</div>
-    <h1>Gaming Server</h1>
-    <div id="name" class="name">–</div>
+    <div class="brand">
+      <img src="logo.png" alt="" class="logo">
+      <div class="wordmark">XHU GAMING <b>SERVER</b></div>
+      <div id="name" class="name">–</div>
+    </div>
     <div class="block">
       <div class="lbl">WEBBSIDA</div>
       <div id="addr" class="addr">–</div>
@@ -43,13 +44,15 @@
       <section class="card"><div class="lbl">IGÅNG</div><div class="big" id="up">–</div><div class="muted" id="bat"></div></section>
     </div>
     <div class="row2">
-      <section class="card"><div class="lbl">TJÄNSTER</div><div id="svcs"></div></section>
-      <section class="card"><div class="lbl">ENHETER</div><div id="devs"></div></section>
-      <section class="card"><div class="lbl">SENASTE</div><div id="events"></div></section>
+      <section class="card svccard"><div class="lbl">TJÄNSTER OCH ADRESSER</div><div id="svcs"></div></section>
+      <div class="side">
+        <section class="card"><div class="lbl">ENHETER</div><div id="devs"></div></section>
+        <section class="card"><div class="lbl">SENASTE</div><div id="events"></div></section>
+      </div>
     </div>
   </main>
 </div>
-<div id="upd" hidden><div class="ucard"><img src="logo.png" alt="" class="ulogo"><div class="lbl">UPPDATERAR SERVERN</div><div class="upct" id="upct">0 %</div><div class="bar ubar"><i id="ubar"></i></div><div class="uph" id="uph">Förbereder</div><div class="muted" id="udet"></div><div class="muted unote">Stäng inte av servern. Den startar om av sig själv när den är klar.</div></div></div>
+<div id="upd" hidden><div class="ucard"><img src="logo.png" alt="" class="ulogo"><div class="wordmark u">XHU GAMING <b>SERVER</b></div><div class="lbl">UPPDATERAR SERVERN</div><div class="upct" id="upct">0 %</div><div class="bar ubar"><i id="ubar"></i></div><div class="uph" id="uph">Förbereder</div><div class="muted" id="udet"></div><div class="muted unote">Stäng inte av servern. Den startar om av sig själv när den är klar.</div></div></div>
 <div id="tsq" hidden><div class="ucard"><div class="lbl">FJÄRRÅTKOMST</div><div class="uph">Skanna med kameran i iPhonen</div><img id="tsimg" class="tsimg" alt=""><div class="muted">Logga in på Tailscale, till exempel med ditt Apple-konto. Sedan når du servern även utanför hemmet.</div></div></div>
 <div id="dim"></div>
 <script src="kiosk.js"></script>

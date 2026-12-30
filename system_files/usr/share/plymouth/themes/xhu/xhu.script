@@ -25,6 +25,16 @@ title.image = Image("title.png");
 title.sprite = Sprite(title.image);
 title.sprite.SetPosition(cx - title.image.GetWidth() / 2, bar_y + 24, 1);
 
+# Rad under: startar, stänger av, startar om eller uppdaterar
+mode = Plymouth.GetMode();
+if (mode == "shutdown") sub_name = "sub-shutdown.png";
+else if (mode == "reboot") sub_name = "sub-reboot.png";
+else if (mode == "updates" || mode == "system-upgrade") sub_name = "sub-updates.png";
+else sub_name = "sub-boot.png";
+sub.image = Image(sub_name);
+sub.sprite = Sprite(sub.image);
+sub.sprite.SetPosition(cx - sub.image.GetWidth() / 2, bar_y + 64, 1);
+
 fun progress_callback(duration, progress) {
     w = Math.Int(bar_fill.original.GetWidth() * progress);
     if (w < 1) w = 1;
@@ -42,7 +52,7 @@ fun display_password_callback(prompt, bullets) {
     }
     pw.image = Image.Text(text, 0.75, 1, 0, 1, "Sans 14");
     pw.sprite = Sprite(pw.image);
-    pw.sprite.SetPosition(cx - pw.image.GetWidth() / 2, bar_y + 64, 3);
+    pw.sprite.SetPosition(cx - pw.image.GetWidth() / 2, bar_y + 96, 3);
 }
 Plymouth.SetDisplayPasswordFunction(display_password_callback);
 

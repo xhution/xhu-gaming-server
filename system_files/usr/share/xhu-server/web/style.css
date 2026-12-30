@@ -90,3 +90,7 @@ a.btn:not(.lime){border:1px solid var(--line);color:#f2f2f2;background:#1a1a1a}
 label.pick{display:flex;align-items:center;gap:8px;padding:7px 0;font-size:15px}
 label.pick.sub{padding-left:22px}
 label.pick input{width:20px;height:20px;accent-color:var(--lime)}
+
+.wordmark{font-weight:900;letter-spacing:.2em;font-size:15px;color:#f2f2f2;white-space:nowrap}
+.wordmark b{color:var(--lime);font-weight:900}
+.wordmark.sm{font-size:11px;letter-spacing:.18em}

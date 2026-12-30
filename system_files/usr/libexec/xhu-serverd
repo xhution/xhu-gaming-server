@@ -47,7 +47,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.15.0"   # höj vid varje ny funktion: 0.15.0 = sök bland alla delade filer (Filer i mobilen och Media Server)
+VERSION = "0.16.0"   # höj vid varje ny funktion: 0.16.0 = XHU GAMING SERVER-märket överallt, tätare skärm med fler tjänster och adresser
 PORT = int(os.environ.get("XHU_SERVER_PORT", "8484"))
 TLS_PORT = int(os.environ.get("XHU_SERVER_TLS_PORT", "8443"))
 # Cloudflare Tunnel lämnar trafiken här (bara på 127.0.0.1). Den räknas aldrig som serverns egen skärm.
@@ -1619,6 +1619,21 @@ def services_list(host):
     out += [{"name": "Webbsida", "state": "på", "addr": f"http://{host}:8484", "hint": "Styr servern från mobilen"},
            {"name": "Filer (SFTP)", "state": "på" if unit_active("sshd.service") == "active" else "fel",
             "addr": f"sftp://xhudata@{host}/Filer", "hint": "Dolphin på speldatorn · Skicka till xhu Server"}]
+    sc = ssh_conf()
+    if sc["shell"]:
+        out.append({"name": "Terminal (SSH)", "state": "på", "addr": f"ssh {SHELL_USER}@{host}",
+                    "hint": f"Eller i mobilen: http://{host}:8484/terminal" + (" · full behörighet" if sc["admin"] else "")})
+    mc = smb_conf()
+    if mc["on"]:
+        sh_ = smb_shares(mc)
+        out.append({"name": "Windows-delning (SMB)", "state": "på" if (DRY or unit_active("smb.service") == "active") else "startar",
+                    "addr": f"\\\\{host}", "hint": ("Delar: " + ", ".join(n for n, _, _ in sh_[:4]) + (" …" if len(sh_) > 4 else "")
+                                                   if sh_ else "Inga mappar valda") + f" · logga in som {SMB_USER}"})
+    tn = tunnel_status()
+    if tn["on"]:
+        out.append({"name": "Egen adress (Cloudflare)", "state": "på" if tn["active"] else "startar",
+                    "addr": f"https://{tn['host']}" if tn["host"] else "adressen du valde i Cloudflare",
+                    "hint": "Webbsidan över internet, utan app"})
     ps = pool_status()
     if ps["enabled"]:
         out.append({"name": "Delat lager", "state": "på" if ps["mounted"] else "av",
@@ -1637,7 +1652,7 @@ def services_list(host):
     r_ = ts_status()
     if r_["installed"]:
         out.append({"name": "Fjärråtkomst (Tailscale)", "state": {"på": "på", "logga in": "pågår", "startar": "startar"}.get(r_["state"], "av"),
-                    "addr": f"http://{r_['ip']}:8484" if r_["state"] == "på" else "",
+                    "addr": (f"http://{r_['ip']}:8484" + (f"  ·  {r_['dns']}" if r_.get("dns") else "")) if r_["state"] == "på" else "",
                     "hint": "Utanför hemmet – öppna Tailscale-appen" if r_["state"] == "på" else
                             "Logga in från mobilen: Fjärråtkomst" if r_["state"] == "logga in" else "Slå på i mobilen under Fjärråtkomst"})
     for a in apps_list(host):
