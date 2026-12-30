@@ -34,7 +34,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
-VERSION = "3.2.1"
+VERSION = "3.3.0"
 HERE = Path(__file__).resolve().parent
 NAME = os.environ.get("XMS_NAME", "").strip() or "XHU Media Server"
 PORT = int(os.environ.get("XMS_PORT", "8090") or 8090)
@@ -627,8 +627,8 @@ class H(BaseHTTPRequestHandler):
                     continue
                 u = quote(r, safe='/')
                 items.append({"type": kind(x), "name": x.name, "path": r, "size": st.st_size, "mtime": int(st.st_mtime),
-                              "url": f"/media/{int(idx)}/{u}", "mime": mime(x),
-                              "thumb": f"/thumb/{int(idx)}/{u}" if kind(x) in ("image", "video") else ""})
+                              "url": f"media/{int(idx)}/{u}", "mime": mime(x),
+                              "thumb": f"thumb/{int(idx)}/{u}" if kind(x) in ("image", "video") else ""})
         return self.jsn({"library": LIBS[int(idx)]["name"], "path": rel_of(base, p), "items": items})
 
     def api_search(self, q):
@@ -654,7 +654,7 @@ class H(BaseHTTPRequestHandler):
             k = kind(p)
             res.append({"type": k, "name": p.name, "path": r, "size": size, "mtime": mtime,
                         "library": LIBS[i]["name"] + (" · " + str(p.parent) if str(p.parent) != "." else ""),
-                        "url": f"/media/{i}/{u}", "mime": mime(p), "thumb": f"/thumb/{i}/{u}" if k in ("image", "video") else ""})
+                        "url": f"media/{i}/{u}", "mime": mime(p), "thumb": f"thumb/{i}/{u}" if k in ("image", "video") else ""})
             if len(res) >= 300:
                 break
         return self.jsn({"items": res, "indexed": len(IDX["items"]), "busy": IDX["busy"]})

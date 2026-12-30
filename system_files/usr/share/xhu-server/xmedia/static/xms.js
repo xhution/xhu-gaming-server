@@ -17,7 +17,7 @@ function uptime(s) { const d = Math.floor(s / 86400), h = Math.floor(s % 86400 /
 
 async function status() {
   try {
-    const j = await (await fetch("/api/status", { cache: "no-store" })).json();
+    const j = await (await fetch("api/status", { cache: "no-store" })).json();
     statusData = j;
     $("name").textContent = j.name; $("tvname").textContent = j.name; document.title = j.name; $("ver").textContent = j.version;
     const files = j.libraries.reduce((a, l) => a + l.count, 0);
@@ -42,7 +42,7 @@ function setLive(on) {
 }
 
 function startPlayer() {
-  const v = $("lv"), src = "/hls/live.m3u8";
+  const v = $("lv"), src = "hls/live.m3u8";
   if (window.Hls && Hls.isSupported()) {
     hls = new Hls({ lowLatencyMode: true, liveSyncDurationCount: 2, maxLiveSyncPlaybackRate: 1.5 });
     hls.loadSource(src); hls.attachMedia(v);
@@ -151,7 +151,7 @@ $("sort").addEventListener("change", () => { VIEW.sort = $("sort").value; savePr
 
 async function browse() {
   try {
-    const r = await fetch(`/api/browse?l=${LIB}&p=${encodeURIComponent(PATH)}`, { cache: "no-store" });
+    const r = await fetch(`api/browse?l=${LIB}&p=${encodeURIComponent(PATH)}`, { cache: "no-store" });
     const j = await r.json();
     if (!r.ok) { $("grid").replaceChildren(el("div", "empty", j.error || "Mappen finns inte på servern.")); crumbs(statusData?.libraries[LIB]?.name || ""); return; }
     crumbs(j.library); tiles(j.items);
@@ -164,7 +164,7 @@ $("q").addEventListener("input", () => {
   const q = $("q").value.trim();
   sTimer = setTimeout(async () => {
     if (q.length < 2) return browse();
-    const j = await (await fetch("/api/search?q=" + encodeURIComponent(q))).json();
+    const j = await (await fetch("api/search?q=" + encodeURIComponent(q))).json();
     $("crumbs").textContent = `${j.items.length} träffar för ”${q}”`; tiles(j.items, true);
   }, 250);
 });

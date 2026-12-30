@@ -94,3 +94,9 @@ label.pick input{width:20px;height:20px;accent-color:var(--lime)}
 .wordmark{font-weight:900;letter-spacing:.2em;font-size:15px;color:#f2f2f2;white-space:nowrap}
 .wordmark b{color:var(--lime);font-weight:900}
 .wordmark.sm{font-size:11px;letter-spacing:.18em}
+
+.quick{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:8px;margin-top:8px}
+.qbtn{display:flex;flex-direction:column;align-items:center;gap:6px;padding:14px 8px;border-radius:12px;background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.1);color:inherit;text-decoration:none;font:inherit;font-size:22px;cursor:pointer}
+.qbtn span{font-size:13px;font-weight:700}
+.qbtn:hover{border-color:#b7ff2a}
+.qbtn[hidden]{display:none}

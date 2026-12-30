@@ -27,6 +27,15 @@ async function api(path, opts = {}) {
   return { ok: r.ok, status: r.status, j };
 }
 
+async function openVia(to) {
+  const r = await api('/api/media/open', { method: 'POST', body: JSON.stringify({ to }) });
+  if (!r.ok) { alert(r.j.error || 'Det gick inte att öppna'); return; }
+  location.href = r.j.url;
+}
+$('q-media')?.addEventListener('click', () => openVia('m'));
+$('q-cs2')?.addEventListener('click', () => openVia('cs2'));
+let pendingOpen = (() => { const o = new URLSearchParams(location.search).get('open'); return o === 'm' || o === 'cs2' ? o : null; })();
+
 function show(paired) { $('pair').hidden = paired; $('dash').hidden = !paired; }
 
 async function refresh() {
@@ -36,6 +45,7 @@ async function refresh() {
   if (r.status === 401) { token = null; store.set(null); show(false); return; }
   if (!r.ok) return;
   const s = r.j; show(true); $('dot').classList.add('on');
+  if (pendingOpen) { const o = pendingOpen; pendingOpen = null; history.replaceState(null, '', '/'); openVia(o); return; }
   $('name').textContent = s.name; $('ver').textContent = s.version;
   $('up').textContent = 'Igång ' + since(s.uptime);
   $('addr').textContent = (s.ips || []).map((ip) => `http://${ip}:8484`).join('  ·  ');
@@ -101,6 +111,9 @@ async function loadApps() {
   if (!token) return;
   const r = await api('/api/apps'); if (!r.ok) return;
   places = r.j.places || [];
+  const on = (id) => r.j.apps.some((a) => a.id === id && a.installed && a.state === 'på');
+  $('q-media').hidden = !on('xmedia');
+  $('q-cs2').hidden = !r.j.apps.some((a) => a.panel && a.state === 'på');
   const box = $('apps');
   if (openForm && box.querySelector('.form')) return;   // skriv inte över ett formulär du fyller i
   box.replaceChildren();
@@ -117,8 +130,9 @@ async function loadApps() {
     const btn = (t, cls, fn) => { const x = el('button', cls, t); x.addEventListener('click', fn); b.append(x); return x; };
     if (!a.installed) btn('Installera', 'lime', () => showForm(w, a, 'install'));
     else {
-      if (a.state === 'på' && a.open && a.open.startsWith('http')) { const l = el('a', 'lime', 'Öppna'); l.href = a.open; l.target = '_blank'; l.rel = 'noopener'; b.append(l); }
-      if (a.state === 'på' && a.panel) { const l = el('a', 'lime', 'CS2-panel'); l.href = a.panel; l.target = '_blank'; l.rel = 'noopener'; b.append(l); }
+      if (a.state === 'på' && a.id === 'xmedia') btn('Öppna', 'lime', () => openVia('m'));
+      else if (a.state === 'på' && a.open && a.open.startsWith('http')) { const l = el('a', 'lime', 'Öppna'); l.href = a.open; l.target = '_blank'; l.rel = 'noopener'; b.append(l); }
+      if (a.state === 'på' && a.panel) btn('CS2-panel', 'lime', () => openVia('cs2'));
       if (a.panel_hint) w.append(el('div', 'job', '🔒 ' + a.panel_hint));
       if (a.state === 'på' && a.open && a.open.startsWith('steam:')) b.append(el('span', 'muted', 'Anslut i CS2: connect ' + a.open.replace('steam://connect/', '')));
       for (const c of a.commands || []) btn(c.label, '', () => act(a.id, 'cmd', { cmd: c.id }));
