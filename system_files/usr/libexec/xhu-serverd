@@ -47,7 +47,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.14.0"   # höj vid varje ny funktion: 0.14.0 = XHU Media Server 3.1: lista eller miniatyrer, filtyper, storlek
+VERSION = "0.15.0"   # höj vid varje ny funktion: 0.15.0 = sök bland alla delade filer (Filer i mobilen och Media Server)
 PORT = int(os.environ.get("XHU_SERVER_PORT", "8484"))
 TLS_PORT = int(os.environ.get("XHU_SERVER_TLS_PORT", "8443"))
 # Cloudflare Tunnel lämnar trafiken här (bara på 127.0.0.1). Den räknas aldrig som serverns egen skärm.
@@ -540,7 +540,7 @@ def env_for(a, st):
         live = env.pop("LIVE", "on") != "off"
         env = {"XMS_NAME": env.get("NAME") or "XHU Media Server", "XMS_PORT": "8090",
                "XMS_LIBS": XMEDIA_LIBS, "XMS_KEY": st.get("_rcon", "") if live else "",
-               "XMS_LIVE": "/live", "XMS_STATIC": "/app/static", "XMS_XHUWEB": "/xhuweb"}
+               "XMS_LIVE": "/live", "XMS_STATIC": "/app/static", "XMS_XHUWEB": "/xhuweb", "XMS_AUTO": "/media"}
     return env
 
 
@@ -1833,6 +1833,10 @@ class H(BaseHTTPRequestHandler):
             except ValueError:
                 since = 0
             return self.send(200, term_out(t, since))
+        if path == "/api/files/search":
+            if not ssh_conf()["sftp"] and d["id"] != "local":
+                return self.send(403, {"error": "Filer (SFTP) är avstängt – slå på det under SSH och SFTP."})
+            return self.send(200, files_search(q.get("q", ""), q.get("type", "all")))
         if path == "/api/files/list":
             if not ssh_conf()["sftp"] and d["id"] != "local":
                 return self.send(403, {"error": "Filer (SFTP) är avstängt – slå på det under SSH och SFTP."})
@@ -4052,6 +4056,98 @@ def files_list(rel):
     return {"path": files_rel(p), "entries": out[:5000], "ro": mount_ro_path(p), **space}
 
 
+# ---------- sökning bland de delade filerna ----------
+# Ett register i minnet över alla filer under Filer (mapparna, Delat lager och USB-diskarna). Det byggs om
+# var tionde minut och när en USB-disk kommer eller går, så att en sökning går snabbt även på stora diskar.
+FIDX_SKIP = {"lost+found", "xhu-appar", "xhu-server-backup", "$RECYCLE.BIN", "System Volume Information"}
+FIDX_MAX = 600000
+fidx = {"items": [], "built": 0, "busy": False, "count": 0, "dirty": True}
+FKIND = [("video", (".mp4", ".mkv", ".avi", ".mov", ".wmv", ".m4v", ".ts", ".m2ts", ".webm", ".mpg", ".mpeg")),
+         ("image", (".jpg", ".jpeg", ".png", ".gif", ".bmp", ".webp", ".heic")),
+         ("audio", (".mp3", ".flac", ".wav", ".m4a", ".aac", ".ogg", ".opus", ".wma")),
+         ("program", (".exe", ".msi", ".appimage", ".deb", ".rpm", ".flatpak", ".apk", ".dmg", ".pkg", ".bat", ".sh", ".jar")),
+         ("archive", (".zip", ".rar", ".7z", ".tar", ".gz", ".tgz", ".xz", ".bz2", ".zst", ".iso", ".img", ".cab")),
+         ("doc", (".pdf", ".txt", ".md", ".doc", ".docx", ".odt", ".rtf", ".xls", ".xlsx", ".csv", ".ppt", ".pptx", ".epub", ".nfo", ".srt"))]
+
+
+def fkind(name):
+    n = name.lower()
+    return next((k for k, exts in FKIND if n.endswith(exts)), "other")
+
+
+def fidx_build():
+    if fidx["busy"]:
+        return
+    fidx["busy"], fidx["dirty"] = True, False
+    items, root = [], os.path.normpath(FILER)
+    try:
+        for top, dirs, files in os.walk(root):
+            dirs[:] = sorted(d for d in dirs if not d.startswith(".") and d not in FIDX_SKIP)
+            rel = files_rel(top)
+            for n in dirs:
+                items.append(((rel.rstrip("/") + "/" + n), n.lower(), True, 0, 0))
+            for n in files:
+                if n.startswith("."):
+                    continue
+                try:
+                    st = os.stat(os.path.join(top, n))
+                except OSError:
+                    continue
+                items.append(((rel.rstrip("/") + "/" + n), n.lower(), False, st.st_size, int(st.st_mtime)))
+                if len(items) >= FIDX_MAX:
+                    raise StopIteration
+    except StopIteration:
+        pass
+    except OSError as e:
+        print("fidx:", e, flush=True)
+    fidx.update(items=items, built=int(now()), count=len(items), busy=False)
+
+
+def fidx_loop():
+    time.sleep(30)
+    last_mounts = None
+    while True:
+        try:
+            m = [l.split()[1] for l in open("/proc/self/mounts") if l.split()[1].startswith(os.path.normpath(FILER))]
+            if m != last_mounts:
+                last_mounts, fidx["dirty"] = m, True
+            if fidx["dirty"] or now() - fidx["built"] > 600:
+                fidx_build()
+        except Exception as e:  # noqa: BLE001
+            print("fidx:", e, flush=True)
+            fidx["busy"] = False
+        time.sleep(15)
+
+
+def files_search(q, kind_="all", limit=300):
+    """Ord i namnet eller i mappens namn, i vilken ordning som helst. Samma fil i Delat lager och på
+    USB-disken visas en gång (lagret först)."""
+    words = [w for w in str(q or "").lower().split() if w][:6]
+    if not words or (len(words) == 1 and len(words[0]) < 2):
+        return {"items": [], "count": fidx["count"], "built": fidx["built"], "busy": fidx["busy"]}
+    if not fidx["built"] and not fidx["busy"]:
+        fidx_build()
+    pool = "/" + os.path.basename(POOL_DIR) + "/"
+    res, seen = [], set()
+    items = sorted(fidx["items"], key=lambda x: (not x[0].startswith(pool),)) if any(w for w in words) else fidx["items"]
+    for path, low, isdir, size, mtime in items:
+        hay = path.lower()
+        if not all(w in hay for w in words):
+            continue
+        k = "dir" if isdir else fkind(low)
+        if kind_ != "all" and k != kind_:
+            continue
+        key = (low, isdir, size, mtime) if not isdir else (path,)
+        if key in seen:
+            continue
+        seen.add(key)
+        res.append({"path": path, "name": path.rsplit("/", 1)[-1], "dir": isdir, "kind": k, "size": size, "mtime": mtime,
+                    "folder": path.rsplit("/", 1)[0] or "/"})
+        if len(res) >= limit:
+            break
+    return {"items": res, "count": fidx["count"], "built": fidx["built"], "busy": fidx["busy"], "more": len(res) >= limit}
+
+
 def mount_ro_path(p):
     best, ro = "", False
     try:
@@ -4154,6 +4250,7 @@ def main():
     threading.Thread(target=usb_watch, daemon=True).start()
     threading.Thread(target=pool_loop, daemon=True).start()
     threading.Thread(target=smb_loop, daemon=True).start()
+    threading.Thread(target=fidx_loop, daemon=True).start()
     add_event("boot", "Servern har startat", f"{server_name()} är igång.")
     class HT(H):
         via_tunnel = True

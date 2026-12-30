@@ -25,3 +25,9 @@ body.term .xterm{height:100%}
 .up{font-size:13px;color:var(--muted);margin:6px 0}
 .up .bar{height:6px;background:#222;border-radius:4px;overflow:hidden;margin-top:4px}
 .up .bar i{display:block;height:100%;background:var(--lime);width:0}
+
+.fsearch{display:flex;gap:8px;margin-bottom:10px}
+.fsearch input{flex:1;min-width:0}
+.fsearch select{background:#0f0f0f;border:1px solid var(--line);color:#f2f2f2;border-radius:10px;padding:0 8px;font:inherit}
+.frow .nm b{font-weight:700;display:block;overflow:hidden;text-overflow:ellipsis}
+.frow .where{color:var(--muted);font-size:12px;overflow:hidden;text-overflow:ellipsis}

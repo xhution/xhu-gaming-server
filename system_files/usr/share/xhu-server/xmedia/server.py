@@ -34,7 +34,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
-VERSION = "3.1.0"
+VERSION = "3.2.0"
 HERE = Path(__file__).resolve().parent
 NAME = os.environ.get("XMS_NAME", "").strip() or "XHU Media Server"
 PORT = int(os.environ.get("XMS_PORT", "8090") or 8090)
@@ -83,6 +83,66 @@ def parse_libs():
 
 
 LIBS = parse_libs()
+
+
+def auto_libs():
+    """Mappar man själv har skapat i Filer blir egna bibliotek (XMS_AUTO = mappen som alla bibliotek ligger i)."""
+    root = os.environ.get("XMS_AUTO", "").strip()
+    if not root or not Path(root).is_dir():
+        return
+    have = {str(l["path"].resolve()) for l in LIBS if l["path"].exists()} | {str(l["path"]) for l in LIBS}
+    try:
+        for d in sorted(Path(root).iterdir(), key=lambda x: x.name.lower()):
+            if d.is_dir() and not d.name.startswith(".") and d.name not in ("lost+found", "xhu-appar") and \
+                    str(d) not in have and str(d.resolve()) not in have:
+                LIBS.append({"name": d.name, "path": d})
+    except OSError:
+        pass
+
+
+auto_libs()
+
+# ---- sökregister: alla filer i alla bibliotek, byggs om var tionde minut i bakgrunden
+IDX = {"items": [], "built": 0, "busy": False}
+
+
+def index_build():
+    if IDX["busy"]:
+        return
+    IDX["busy"] = True
+    items = []
+    try:
+        for i, l in enumerate(LIBS):
+            if not l["path"].is_dir():
+                continue
+            base = l["path"].resolve()
+            for root, dirs, files in os.walk(base):
+                dirs[:] = [d for d in dirs if not d.startswith(".") and d not in ("lost+found", "xhu-appar", "xhu-server-backup",
+                                                                                "$RECYCLE.BIN", "System Volume Information")]
+                for fn in files:
+                    if fn.startswith("."):
+                        continue
+                    x = Path(root) / fn
+                    try:
+                        st = x.stat()
+                    except OSError:
+                        continue
+                    items.append((i, rel_of(base, x), fn.lower(), st.st_size, int(st.st_mtime)))
+                    if len(items) >= 600000:
+                        raise StopIteration
+    except StopIteration:
+        pass
+    IDX.update(items=items, built=time.time(), busy=False)
+
+
+def index_loop():
+    while True:
+        try:
+            index_build()
+        except Exception as e:  # noqa: BLE001
+            IDX["busy"] = False
+            print("index:", e, flush=True)
+        time.sleep(600)
 
 
 def local_ip():
@@ -575,30 +635,29 @@ class H(BaseHTTPRequestHandler):
         term = (q.get("q") or [""])[0].strip().lower()
         if len(term) < 2:
             return self.jsn({"items": []})
-        res = []
-        for i, l in enumerate(LIBS):
-            if not l["path"].is_dir():
+        if not IDX["built"] and not IDX["busy"]:
+            index_build()
+        words = term.split()[:6]
+        lager = next((i for i, l in enumerate(LIBS) if l["name"] == "Lager"), -1)
+        res, seen = [], set()
+        # samma fil i Lager och på en USB-disk visas en gång – Lager först
+        for i, r, low, size, mtime in sorted(IDX["items"], key=lambda x: x[0] != lager):
+            hay = (LIBS[i]["name"] + "/" + r).lower()
+            if not all(w in hay for w in words):
                 continue
-            base = l["path"].resolve()
-            for root, dirs, files in os.walk(base):
-                dirs[:] = [d for d in dirs if not d.startswith(".") and d not in HIDE]
-                for fn in files:
-                    if fn.startswith("."):
-                        continue
-                    x = Path(root) / fn
-                    r = rel_of(base, x)
-                    if all(w in r.lower() for w in term.split()):    # träff i filnamn eller mappar
-                        try:
-                            st = x.stat()
-                        except OSError:
-                            continue
-                        u = quote(r, safe='/')
-                        res.append({"type": kind(x), "name": fn, "path": r, "library": l["name"] + (" · " + str(Path(r).parent) if str(Path(r).parent) != "." else ""),
-                                    "url": f"/media/{i}/{u}", "mime": mime(x), "size": st.st_size, "mtime": int(st.st_mtime),
-                                    "thumb": f"/thumb/{i}/{u}" if kind(x) in ("image", "video") else ""})
-                        if len(res) >= 200:
-                            return self.jsn({"items": res})
-        return self.jsn({"items": res})
+            key = (low, size, mtime)
+            if key in seen:
+                continue
+            seen.add(key)
+            p = Path(r)
+            u = quote(r, safe="/")
+            k = kind(p)
+            res.append({"type": k, "name": p.name, "path": r, "size": size, "mtime": mtime,
+                        "library": LIBS[i]["name"] + (" · " + str(p.parent) if str(p.parent) != "." else ""),
+                        "url": f"/media/{i}/{u}", "mime": mime(p), "thumb": f"/thumb/{i}/{u}" if k in ("image", "video") else ""})
+            if len(res) >= 300:
+                break
+        return self.jsn({"items": res, "indexed": len(IDX["items"]), "busy": IDX["busy"]})
 
     def media(self, p):
         parts = p.split("/", 3)
@@ -757,6 +816,7 @@ def main():
     print(f"{NAME} {VERSION} -> {base_url()}  (live: {'på' if KEY else 'av'})", flush=True)
     for l in LIBS:
         print(f"  bibliotek {l['name']}: {l['path']} {'' if l['path'].is_dir() else '(saknas)'}", flush=True)
+    threading.Thread(target=index_loop, daemon=True).start()
     if os.environ.get("XMS_NO_SSDP") != "1":
         threading.Thread(target=ssdp_listener, daemon=True).start()
         threading.Thread(target=ssdp_announcer, daemon=True).start()

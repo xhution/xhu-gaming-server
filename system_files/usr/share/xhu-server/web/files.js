@@ -40,7 +40,7 @@ async function load(p) {
   }
 }
 function closeSheet() { document.querySelector('.sheet')?.remove(); }
-function sheet(e, path) {
+function sheet(e, path, folder) {
   closeSheet();
   const s = el('div', 'sheet'); s.append(el('h3', null, e.name), el('div', 'muted', e.dir ? 'Mapp' : human(e.size)));
   const c = el('div', 'ctrl'); const b = (t, cls, fn) => { const x = el('button', cls, t); x.onclick = fn; c.append(x); };
@@ -55,6 +55,7 @@ function sheet(e, path) {
       if (!confirm(e.dir ? `Radera mappen ${e.name} och allt i den? Det går inte att ångra.` : `Radera ${e.name}? Det går inte att ångra.`)) return;
       const r = await api('/api/files/op', { op: 'delete', path }); if (!r.ok) msg(r.j.error); closeSheet(); load(cur); });
   }
+  if (folder) b('Öppna mappen', '', () => { closeSheet(); $('fq').value = ''; load(folder); });
   b('Stäng', '', closeSheet);
   s.append(c); document.body.append(s);
 }
@@ -75,5 +76,34 @@ function upload(f) {
   x.onerror = () => { t.textContent = '✗ ' + f.name + ': anslutningen bröts'; };
   x.send(f);
 }
+// ---------- sök bland alla delade filer (mapparna, Delat lager och USB-diskarna) ----------
+const KICON = { dir: '📁', video: '🎬', image: '🖼️', audio: '🎵', program: '💿', archive: '📦', doc: '📄', other: '📎' };
+let sTimer = null, sSeq = 0;
+function searching() { return $('fq').value.trim().length >= 2; }
+async function search() {
+  const q = $('fq').value.trim(), seq = ++sSeq;
+  if (q.length < 2) { load(cur); return; }
+  const r = await api(`/api/files/search?q=${encodeURIComponent(q)}&type=${$('ft').value}`);
+  if (seq !== sSeq) return;            // ett nyare sökord har redan skrivits
+  if (!r.ok) { msg(r.j.error || 'Sökningen gick inte.'); return; }
+  msg('');
+  const cr = $('crumbs'); cr.replaceChildren();
+  const n = r.j.items.length;
+  cr.append(el('span', null, r.j.busy && !r.j.count ? 'Läser in filerna första gången …' :
+    `${n}${r.j.more ? '+' : ''} träffar för ”${q}” bland ${r.j.count.toLocaleString('sv-SE')} filer och mappar`));
+  const list = $('list'); list.replaceChildren();
+  if (!n) list.append(el('p', 'muted', r.j.busy ? 'Servern läser in filerna – prova igen om en stund.' : 'Inga träffar. Prova ett annat ord eller en annan typ.'));
+  for (const e of r.j.items) {
+    const row = el('div', 'frow'); const left = el('span', 'nm');
+    left.append(el('b', null, e.name), el('div', 'where', e.folder));
+    row.append(el('span', 'ic', KICON[e.kind] || '📄'), left, el('span', 'meta', e.dir ? '' : human(e.size)));
+    row.onclick = () => { if (e.dir) { $('fq').value = ''; load(e.path); } else sheet({ name: e.name, dir: false, size: e.size }, e.path, e.folder); };
+    list.append(row);
+  }
+}
+$('fq').addEventListener('input', () => { clearTimeout(sTimer); sTimer = setTimeout(search, 250); });
+$('fq').addEventListener('search', () => { if (!$('fq').value) load(cur); });
+$('ft').addEventListener('change', () => { if (searching()) search(); });
+
 window.addEventListener('hashchange', () => { const p = decodeURIComponent(location.hash.slice(1) || '/'); if (p !== cur) load(p); });
 load(cur);

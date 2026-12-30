@@ -16,6 +16,14 @@
 <main>
   <div id="msg" class="msg" hidden></div>
   <div class="card">
+    <div class="fsearch">
+      <input type="search" id="fq" placeholder="Sök bland alla delade filer …" autocomplete="off" enterkeyhint="search">
+      <select id="ft" aria-label="Typ">
+        <option value="all">Allt</option><option value="dir">Mappar</option><option value="video">Filmer</option>
+        <option value="image">Bilder</option><option value="audio">Musik</option><option value="program">Program</option>
+        <option value="archive">Packade</option><option value="doc">Dokument</option><option value="other">Övrigt</option>
+      </select>
+    </div>
     <div class="crumbs" id="crumbs"></div>
     <div class="ctrl">
       <button class="lime" id="upb">Ladda upp</button><button id="mk">Ny mapp</button><button id="re">Uppdatera</button>
