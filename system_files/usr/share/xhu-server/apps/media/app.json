@@ -4,9 +4,22 @@
   "desc": "Filmer, serier, musik och dina klipp och inspelningar – i TV:n, mobilen och webbläsaren. (Jellyfin)",
   "port": 8096,
   "open": "http://{host}:8096",
-  "ports": ["8096/tcp", "7359/udp", "1900/udp"],
+  "ports": [
+    "8096/tcp",
+    "7359/udp",
+    "1900/udp"
+  ],
   "min_free_gb": 2,
-  "data": ["config", "cache"],
+  "data": [
+    "config",
+    "cache"
+  ],
   "note": "Första gången: öppna appen och följ guiden. Lägg till mapparna /media/Media, /media/Klipp och /media/Inspelningar.",
-  "settings": []
+  "settings": [
+    {
+      "key": "PUBLIC_URL",
+      "label": "Adress utanför hemmet, t.ex. https://jellyfin.joachimkantola.se (tom = bara hemma och via Tailscale)",
+      "default": ""
+    }
+  ]
 }

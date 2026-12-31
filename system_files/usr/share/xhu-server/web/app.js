@@ -140,7 +140,13 @@ async function loadApps() {
     if (!a.installed) btn('Installera', 'lime', () => showForm(w, a, 'install'));
     else {
       if (a.state === 'på' && a.id === 'xmedia') btn('Öppna', 'lime', () => openVia('m'));
-      else if (a.state === 'på' && a.open && a.open.startsWith('http')) { const l = el('a', 'lime', 'Öppna'); l.href = a.open; l.target = '_blank'; l.rel = 'noopener'; b.append(l); }
+      else if (a.state === 'på' && a.open && a.open.startsWith('http')) {
+        // hemma: direkt till appen; utanför hemmet (egen adress): appens egen adress om en sådan är inställd
+        const away = !/^(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|100\.|\[|[^.]+$|.*\.local$|.*\.ts\.net$)/.test(location.hostname);
+        const url = away ? a.open_public : a.open;
+        if (url) { const l = el('a', 'lime', 'Öppna'); l.href = url; l.target = '_blank'; l.rel = 'noopener'; b.append(l); }
+        else b.append(el('span', 'muted', 'Öppna hemma – eller sätt en adress utanför hemmet under Inställningar.'));
+      }
       if (a.state === 'på' && a.panel) btn('CS2-panel', 'lime', () => openVia('cs2'));
       if (a.panel_hint) w.append(el('div', 'job', '🔒 ' + a.panel_hint));
       if (a.state === 'på' && a.open && a.open.startsWith('steam:')) b.append(el('span', 'muted', 'Anslut i CS2: connect ' + a.open.replace('steam://connect/', '')));
