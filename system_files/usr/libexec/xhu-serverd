@@ -48,7 +48,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.25.0"   # höj vid varje ny funktion: 0.18.0 = Filer: visa bilder, filmer, musik och dokument direkt, markera flera och ladda ner som zip
+VERSION = "0.25.1"   # höj vid varje ny funktion: 0.18.0 = Filer: visa bilder, filmer, musik och dokument direkt, markera flera och ladda ner som zip
 PORT = int(os.environ.get("XHU_SERVER_PORT", "8484"))
 TLS_PORT = int(os.environ.get("XHU_SERVER_TLS_PORT", "8443"))
 # Cloudflare Tunnel lämnar trafiken här (bara på 127.0.0.1). Den räknas aldrig som serverns egen skärm.
@@ -1317,6 +1317,9 @@ def smb_apply(c):
         smb_firewall(True)
         if not DRY:
             sh(["systemctl", "enable", "--now", "smb.service"], 60)
+            # namnet XHU-SERVER (\\XHU-SERVER i Windows) svarar bara om NetBIOS-namntjänsten går
+            if os.path.exists("/usr/lib/systemd/system/nmb.service"):
+                sh(["systemctl", "enable", "--now", "nmb.service"], 30)
             if os.path.exists("/usr/lib/systemd/system/wsdd.service"):
                 sh(["systemctl", "enable", "--now", "wsdd.service"], 30)
         smb_state["msg"] = "" if smb_has_pw() else "Välj ett SMB-lösenord – utan det kan ingen logga in."
