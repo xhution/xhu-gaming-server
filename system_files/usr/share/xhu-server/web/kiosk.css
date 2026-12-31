@@ -8,14 +8,15 @@ body{background:radial-gradient(1100px 650px at 90% 115%,rgba(191,255,0,.07),tra
 #app{display:grid;grid-template-columns:17vw 1fr;height:100vh;gap:1.4vw;padding:1.5vw}
 
 /* vänster kant */
-aside{display:flex;flex-direction:column;gap:1.5vw;border-right:1px solid var(--line);padding-right:1.4vw;min-height:0}
-.brand{display:flex;align-items:center;gap:.9vw}
-.logo{width:4.4vw;height:4.4vw;filter:drop-shadow(0 0 1vw rgba(191,255,0,.25))}
-.wordmark{font-weight:900;letter-spacing:.2em;font-size:.85vw;line-height:1.35}
-.wordmark b{color:var(--lime);display:block;font-size:1.25vw;letter-spacing:.18em}
+aside{display:flex;flex-direction:column;gap:1.2vw;border-right:1px solid var(--line);padding-right:1.4vw;min-height:0}
+.brand{display:flex;flex-direction:column;align-items:center;text-align:center;gap:.8vw;padding-bottom:1.2vw;border-bottom:1px solid var(--line)}
+.logo{width:10vw;height:10vw;filter:drop-shadow(0 0 1.2vw rgba(191,255,0,.3))}
+.wordmark{font-weight:900;letter-spacing:.22em;font-size:1.1vw;white-space:nowrap}
+.wordmark b{color:var(--lime);font-weight:900}
 .wordmark.u{font-size:1.1vw;margin-bottom:.8vw}.wordmark.u b{display:inline;font-size:inherit}
 .name{font-size:.72vw;color:var(--muted);margin-top:.2vw}
-.time #clock{font-size:4vw;font-weight:900;letter-spacing:-.02em;font-variant-numeric:tabular-nums;line-height:1}
+.time{display:flex;flex-direction:column}
+.time #clock{font-size:3vw;font-weight:900;letter-spacing:-.02em;font-variant-numeric:tabular-nums;line-height:1}
 .time #date{color:var(--muted);font-size:.85vw;margin-top:.3vw;text-transform:capitalize}
 .lbl{color:var(--lime);font-size:.68vw;font-weight:900;letter-spacing:.22em}
 .addr{font-size:1vw;font-weight:700;margin-top:.35vw;word-break:break-all}

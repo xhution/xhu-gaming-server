@@ -163,6 +163,20 @@ def rate(n):
         n /= 1000
 
 
+def columns(left, right, lw, gap=4):
+    out = []
+    for i in range(max(len(left), len(right))):
+        a = left[i] if i < len(left) else ""
+        b = right[i] if i < len(right) else ""
+        out.append(pad(a, lw) + " " * gap + b)
+    return out
+
+
+def center(x, w):
+    n = max(0, (w - vlen(x)) // 2)
+    return " " * n + x
+
+
 def box(title, lines, w, h=None):
     """En ruta med rubrik i ramen: ┌─ TITEL ──┐ … └──┘"""
     iw = w - 4
@@ -188,7 +202,7 @@ def hjoin(parts, gap=2):
 
 def part_header(s, w, rows):
     """Loggan stor till vänster, XHU GAMING SERVER, adress och parningskod till höger."""
-    key = "emblem_l" if rows >= 66 and w >= 200 else "emblem_m" if rows >= 50 and w >= 150 else "emblem_s" if rows >= 40 else ""
+    key = "emblem_m" if rows >= 50 and w >= 150 else "emblem_s" if rows >= 40 else ""
     emb = (ART or {}).get(key) or [] if key else [f"{L}{B}{x}{R}" for x in SMALL_LOGO]
     ew = max((vlen(x) for x in emb), default=0)
     right = []
@@ -316,9 +330,34 @@ def screen():
     s = kiosk() or fallback()
     m = 2
     w = cols - 2 * m
-    body = part_header(s, w, rows) + [""]
-    room = rows - len(body) - 3
-    if w >= 150:
+    big = "emblem_xl" if rows >= 62 and w >= 230 else "emblem_l" if rows >= 54 and w >= 200 else ""
+    if ART and big:
+        # loggan stor i en egen spalt till vänster, rutorna till höger
+        emb = ART[big]
+        ew = max(vlen(x) for x in emb)
+        left = list(emb) + ["", center(f"{W}{B}X H U   G A M I N G   {L}S E R V E R{R}", ew),
+                            center(f"{G}{s.get('name', '')}{R}", ew), ""]
+        ips = s.get("ips") or []
+        left.append(center(f"{G}WEBBSIDA{R}  {W}{B}http://{ips[0]}:8484{R}" if ips else f"{Y}Inte ansluten – koppla in kabeln{R}", ew))
+        left.append(center(f"{G}eller http://{s.get('hostname', 'xhu-server')}.local:8484{R}", ew))
+        c = s.get("code")
+        if c:
+            lft = int(s.get("code_left") or 0)
+            left += ["", center(f"{G}PARNINGSKOD{R}  {L}{B}{' '.join(c[:3])}  {' '.join(c[3:])}{R}  {G}ny om {lft // 60}:{lft % 60:02d}{R}", ew)]
+        rw = w - ew - 4
+        cw = (rw - 2) // 2
+        right = hjoin([(box("STATUS", p_status(s, cw - 4), cw), cw), (box("CS2 LIVE", p_cs2(s, cw - 4), cw), cw)])
+        right += hjoin([(box("ENHETER", p_devices(s, cw - 4), cw), cw), (box("STRÖMMAR NU", p_streams(s, cw - 4), cw), cw)])
+        right += box("TJÄNSTER", p_services(s, rw - 4), rw)
+        right += box("DISKAR", p_disks(s, rw - 4), rw)
+        body = columns(left, right, ew, 4)
+    else:
+        body = None
+    if body is not None:
+        pass
+    elif w >= 150:
+        body = part_header(s, w, rows) + [""]
+        room = rows - len(body) - 3
         cw = (w - 4) // 3
         h1 = max(8, min(room // 2 + 2, 14))
         r1 = hjoin([(box("STATUS", p_status(s, cw - 4), cw, h1), cw), (box("ENHETER", p_devices(s, cw - 4), cw, h1), cw),
@@ -329,6 +368,7 @@ def screen():
         r2 = hjoin([(box("TJÄNSTER", p_services(s, 2 * cw - 2), 2 * cw + 2, h2), 2 * cw + 2), (right2, cw)])
         body += r1 + r2
     else:
+        body = part_header(s, w, rows) + [""]
         for t, f in (("STATUS", p_status), ("TJÄNSTER", p_services), ("ENHETER", p_devices), ("CS2 LIVE", p_cs2), ("DISKAR", p_disks)):
             body += box(t, f(s, w - 4), w)
     room = rows - 3
