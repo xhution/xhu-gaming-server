@@ -128,6 +128,7 @@ function row(e, i) {
   cb.onclick = (ev) => { ev.stopPropagation(); toggle(i, cb.checked); };
   const ic = el('span', 'ic', k[2]);
   if (view === 'grid' && IMG.test(e.name)) { const im = el('img'); im.loading = 'lazy'; im.alt = ''; im.dataset.p = e.path; if (thumbs[e.path]) im.src = thumbs[e.path]; ic.replaceChildren(im); }
+  else if (view === 'grid' && VID.test(e.name)) { ic.dataset.v = e.path; ic.classList.add('vid'); if (vthumbs[e.path]) setVThumb(ic, vthumbs[e.path]); }
   const nm = el('span', 'nm'); nm.append(el('b', null, e.name));
   if (e.folder) nm.append(el('small', 'where', e.folder));
   r.append(cb, ic, nm, el('span', 'c-date', date(e.mtime)), el('span', 'c-type', k[3]), el('span', 'c-size', e.dir ? '' : human(e.size)));
@@ -144,12 +145,51 @@ function row(e, i) {
   if (e.dir) dropTarget(r, () => e.path);
   return r;
 }
+// miniatyrer: bilder visas direkt, filmer får en bild ur filmen (görs en gång i webbläsaren och sparas på servern)
+let vthumbs = {}, vfail = new Set(), vgen = 0;
+function setVThumb(ic, url) {
+  const im = new Image(); im.alt = ''; im.src = url;
+  im.onload = () => ic.replaceChildren(im, el('i', 'play', '▶'));
+}
 async function loadThumbs() {
-  const need = shown.filter((e) => IMG.test(e.name) && !thumbs[e.path]).map((e) => e.path).slice(0, 300);
+  const need = shown.filter((e) => (IMG.test(e.name) && !thumbs[e.path]) || (VID.test(e.name) && !vthumbs[e.path] && !vfail.has(e.path))).map((e) => e.path).slice(0, 300);
   if (!need.length) return;
   const r = await api('/api/files/tickets', { paths: need }); if (!r.ok) return;
-  Object.assign(thumbs, r.j.urls);
+  Object.assign(thumbs, r.j.urls || {}); Object.assign(vthumbs, r.j.vthumbs || {});
   for (const im of document.querySelectorAll('#list img[data-p]')) if (!im.src && thumbs[im.dataset.p]) im.src = thumbs[im.dataset.p];
+  for (const ic of document.querySelectorAll('#list .ic[data-v]')) if (vthumbs[ic.dataset.v] && !ic.querySelector('img')) setVThumb(ic, vthumbs[ic.dataset.v]);
+  const make = Object.entries(r.j.make || {}); if (!make.length) return;
+  const gen = ++vgen;
+  // två filmer åt gången, de som syns först
+  const queue = make.slice(); const work = async () => {
+    while (queue.length && gen === vgen) {
+      const [p, url] = queue.shift();
+      const jpg = await frameOf(url);
+      if (!jpg) { vfail.add(p); continue; }
+      vthumbs[p] = jpg;
+      for (const ic of document.querySelectorAll('#list .ic[data-v]')) if (ic.dataset.v === p) setVThumb(ic, jpg);
+      api('/api/files/thumb', { path: p, jpeg: jpg.split(',')[1] });
+    }
+  };
+  work(); work();
+}
+function frameOf(url) {
+  return new Promise((res) => {
+    const v = document.createElement('video'); let done = false;
+    const end = (x) => { if (done) return; done = true; clearTimeout(t); v.removeAttribute('src'); v.load(); res(x); };
+    const t = setTimeout(() => end(null), 20000);
+    v.muted = true; v.playsInline = true; v.preload = 'auto'; v.crossOrigin = 'anonymous';
+    v.onerror = () => end(null);
+    v.onloadedmetadata = () => { const d = isFinite(v.duration) ? v.duration : 0; v.currentTime = d > 20 ? Math.min(d * 0.15, 120) : d / 3; };
+    v.onseeked = () => {
+      try {
+        const w = 320, h = Math.round(w * (v.videoHeight || 9) / (v.videoWidth || 16)); if (!v.videoWidth) return end(null);
+        const c = document.createElement('canvas'); c.width = w; c.height = h; c.getContext('2d').drawImage(v, 0, 0, w, h);
+        end(c.toDataURL('image/jpeg', 0.72));
+      } catch { end(null); }
+    };
+    v.src = url;
+  });
 }
 function status() {
   const nd = shown.filter((e) => e.dir).length, nf = shown.length - nd;

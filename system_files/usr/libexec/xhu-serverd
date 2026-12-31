@@ -48,7 +48,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.23.0"   # höj vid varje ny funktion: 0.18.0 = Filer: visa bilder, filmer, musik och dokument direkt, markera flera och ladda ner som zip
+VERSION = "0.24.0"   # höj vid varje ny funktion: 0.18.0 = Filer: visa bilder, filmer, musik och dokument direkt, markera flera och ladda ner som zip
 PORT = int(os.environ.get("XHU_SERVER_PORT", "8484"))
 TLS_PORT = int(os.environ.get("XHU_SERVER_TLS_PORT", "8443"))
 # Cloudflare Tunnel lämnar trafiken här (bara på 127.0.0.1). Den räknas aldrig som serverns egen skärm.
@@ -2010,7 +2010,8 @@ class H(BaseHTTPRequestHandler):
 
     def body(self):
         n = int(self.headers.get("Content-Length") or 0)
-        if n > (65536 if self.path.startswith("/api/term/in") else MAX_BODY):
+        lim = {"/api/term/in": 65536, "/api/files/tickets": 262144, "/api/files/thumb": 400000}
+        if n > next((v for k, v in lim.items() if self.path.startswith(k)), MAX_BODY):
             raise ValueError("för stor")
         try:
             return json.loads(self.rfile.read(n) or b"{}")
@@ -2378,14 +2379,42 @@ class H(BaseHTTPRequestHandler):
             dl_tickets[tk] = {"paths": full, "until": time.time() + 120, "kind": "zip", "name": nm}
             return self.send(200, {"url": f"/api/files/zip/{tk}/{urllib.parse.quote(nm)}"})
         if path == "/api/files/tickets":          # visningslänkar för många bilder på en gång (rutnätet)
-            out = {}
+            out, vt, make = {}, {}, {}
             for r_ in (data.get("paths") or [])[:300]:
                 p = files_path(r_)
                 if p and os.path.isfile(p):
                     tk = secrets.token_urlsafe(18)
+                    if VIDEO_RE.search(p):
+                        tf = thumb_file(p)
+                        if tf and os.path.isfile(tf):     # färdig miniatyr finns redan
+                            dl_tickets[tk] = {"path": tf, "until": time.time() + 1800, "kind": "view"}
+                            vt[r_] = f"/api/files/v/{tk}/t.jpg"
+                            continue
+                        dl_tickets[tk] = {"path": p, "until": time.time() + 1800, "kind": "view"}
+                        make[r_] = f"/api/files/v/{tk}/{urllib.parse.quote(os.path.basename(p))}"
+                        continue
                     dl_tickets[tk] = {"path": p, "until": time.time() + 1800, "kind": "view"}
                     out[r_] = f"/api/files/v/{tk}/{urllib.parse.quote(os.path.basename(p))}"
-            return self.send(200, {"urls": out})
+            return self.send(200, {"urls": out, "vthumbs": vt, "make": make})
+        if path == "/api/files/thumb":            # webbläsaren har gjort en miniatyr av en film – spara den till nästa gång
+            p = files_path(data.get("path") or "")
+            if not p or not os.path.isfile(p) or not VIDEO_RE.search(p):
+                return self.send(400, {"error": "ingen film"})
+            try:
+                raw = base64.b64decode(str(data.get("jpeg") or ""), validate=True)
+            except ValueError:
+                return self.send(400, {"error": "fel bild"})
+            if not raw.startswith(b"\xff\xd8") or len(raw) > 280000:
+                return self.send(400, {"error": "fel bild"})
+            tf = thumb_file(p)
+            try:
+                os.makedirs(os.path.dirname(tf), exist_ok=True)
+                with open(tf + ".tmp", "wb") as f:
+                    f.write(raw)
+                os.replace(tf + ".tmp", tf)
+            except OSError as e:
+                return self.send(500, {"error": str(e)})
+            return self.send(200, {"ok": True})
         if path == "/api/files/transfer":
             try:
                 op, src, dest = files_transfer_check(data)
@@ -4801,6 +4830,20 @@ def files_op(data):
 # Körs i bakgrunden med förlopp, så att stora filmer kan flyttas mellan USB-diskar utan att sidan väntar.
 fjobs = {}
 fjobs_lock = threading.Lock()
+
+
+THUMBS = os.path.join(STATE, "thumbs")
+VIDEO_RE = re.compile(r"\.(mp4|m4v|mov|webm|mkv)$", re.I)
+
+
+def thumb_file(p):
+    """Miniatyren för en film sparas efter sökväg + storlek + ändringstid, så en ändrad film får en ny."""
+    try:
+        st = os.stat(p)
+    except OSError:
+        return None
+    k = hashlib.sha1(f"{p}|{st.st_size}|{int(st.st_mtime)}".encode()).hexdigest()
+    return os.path.join(THUMBS, k[:2], k + ".jpg")
 
 
 def free_name(folder, name):

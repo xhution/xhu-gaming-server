@@ -120,3 +120,6 @@ body.fx .selbar{z-index:15}
   .list.grid{grid-template-columns:repeat(auto-fill,minmax(100px,1fr))}
   .jobs{bottom:calc(120px + env(safe-area-inset-bottom))}
 }
+
+.list.grid .it .ic.vid{position:relative}
+.list.grid .it .ic .play{position:absolute;right:6px;bottom:6px;width:24px;height:24px;border-radius:50%;background:rgba(0,0,0,.65);color:#b6f23a;font-style:normal;font-size:11px;display:flex;align-items:center;justify-content:center;pointer-events:none}
