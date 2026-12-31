@@ -48,7 +48,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.25.1"   # höj vid varje ny funktion: 0.18.0 = Filer: visa bilder, filmer, musik och dokument direkt, markera flera och ladda ner som zip
+VERSION = "0.26.0"   # höj vid varje ny funktion: 0.18.0 = Filer: visa bilder, filmer, musik och dokument direkt, markera flera och ladda ner som zip
 PORT = int(os.environ.get("XHU_SERVER_PORT", "8484"))
 TLS_PORT = int(os.environ.get("XHU_SERVER_TLS_PORT", "8443"))
 # Cloudflare Tunnel lämnar trafiken här (bara på 127.0.0.1). Den räknas aldrig som serverns egen skärm.
@@ -2237,9 +2237,14 @@ class H(BaseHTTPRequestHandler):
         self.send_header("Content-Disposition", "inline; filename*=UTF-8''" + urllib.parse.quote(os.path.basename(p)))
         self.send_header("Cache-Control", "private, max-age=600")
         self.end_headers()
+        xid = secrets.token_hex(6)
+        big = end - start > 4 * 1024 * 1024      # bara större filer syns på skärmen
         with f:
             f.seek(start)
             left = end - start + 1
+            if big:
+                with live_xfer_lock:
+                    live_xfer[xid] = {"name": os.path.basename(p), "ip": self.client_address[0], "sent": start, "size": size, "at": now()}
             try:
                 while left > 0:
                     b = f.read(min(1024 * 1024, left))
@@ -2247,8 +2252,13 @@ class H(BaseHTTPRequestHandler):
                         break
                     self.wfile.write(b)
                     left -= len(b)
+                    if big:
+                        live_xfer[xid]["sent"] = end + 1 - left
             except (BrokenPipeError, ConnectionResetError):
                 pass
+            finally:
+                with live_xfer_lock:
+                    live_xfer.pop(xid, None)
 
     def send_zip(self, paths, name):
         """Packar markerade filer och mappar till en zip-fil medan den laddas ner (utan att spara något på servern)."""
@@ -2608,6 +2618,10 @@ class H(BaseHTTPRequestHandler):
             st["hostname"] = socket.gethostname()
             st["services"] = services_list((ips() or ["127.0.0.1"])[0])
             st["update"] = upd_prog
+            st["hist"] = live_hist
+            st["cs2"] = cs2_live()
+            st["dlist"] = disks_live()
+            st["streams"] = streams_live()
             return self.send(200, st)
         if path == "/api/apps":
             if not find_device(self.token()):
@@ -4474,6 +4488,151 @@ def a2s_players(port=27015):
         s_.close()
 
 
+# ---------- Serverns egen skärm: levande värden ----------
+
+live_hist = {"t": [], "rx": [], "tx": [], "cpu": [], "temp": [], "bat": []}
+live_xfer = {}          # pågående nedladdningar/visningar från Filer: id -> {name, ip, sent, size, at}
+live_xfer_lock = threading.Lock()
+_live_cache = {}
+
+
+def net_bytes():
+    rx = tx = 0
+    try:
+        for line in open("/proc/net/dev").read().splitlines()[2:]:
+            name, data = line.split(":", 1)
+            name = name.strip()
+            if name == "lo" or name.startswith(("veth", "podman", "cni", "docker", "br-")):
+                continue
+            f = data.split()
+            rx += int(f[0]); tx += int(f[8])
+    except (OSError, ValueError, IndexError):
+        pass
+    return rx, tx
+
+
+def live_sampler():
+    """Var 5:e sekund: nätverk, processor, temperatur och batteri – de senaste 10 minuterna till skärmens kurvor."""
+    prev = None
+    while True:
+        try:
+            t = now(); rx, tx = net_bytes()
+            if prev:
+                dt = max(0.5, t - prev[0])
+                h = live_hist
+                b = battery() or {}
+                for k, v in (("t", int(t)), ("rx", max(0, int((rx - prev[1]) / dt))), ("tx", max(0, int((tx - prev[2]) / dt))),
+                             ("cpu", cpu_percent()), ("temp", temps()), ("bat", b.get("percent"))):
+                    h[k].append(v)
+                    del h[k][:-120]
+            prev = (t, rx, tx)
+        except Exception:  # noqa: BLE001
+            pass
+        time.sleep(5)
+
+
+def a2s_query(kind, port=27015):
+    """Rått svar från CS2-servern (A2S_INFO eller A2S_PLAYER), med utmaningen som Steam kräver."""
+    import socket as so
+    s_ = so.socket(so.AF_INET, so.SOCK_DGRAM)
+    s_.settimeout(1.5)
+    try:
+        q = b"\xff\xff\xff\xffTSource Engine Query\x00" if kind == "info" else b"\xff\xff\xff\xffU\xff\xff\xff\xff"
+        for h in ["127.0.0.1"] + (ips() or [])[:1]:
+            try:
+                s_.sendto(q, (h, port))
+                data, _ = s_.recvfrom(4096)
+            except OSError:
+                continue
+            if data[4:5] == b"A":
+                s_.sendto((q + data[5:9]) if kind == "info" else (b"\xff\xff\xff\xffU" + data[5:9]), (h, port))
+                data, _ = s_.recvfrom(4096)
+            return data
+        return None
+    except OSError:
+        return None
+    finally:
+        s_.close()
+
+
+def cs2_live():
+    c = _live_cache.get("cs2")
+    if c and now() - c[0] < 5:
+        return c[1]
+    out = None
+    try:
+        d = a2s_query("info")
+        if d and d[4:5] == b"I":
+            i = 6; f = []
+            for _ in range(4):
+                j = d.index(b"\x00", i); f.append(d[i:j].decode("utf-8", "replace")); i = j + 1
+            i += 2
+            out = {"name": f[0], "map": f[1], "players": d[i], "max": d[i + 1], "bots": d[i + 2], "top": []}
+            pd = a2s_query("players")
+            if pd and pd[4:5] == b"D":
+                n, i, pl = pd[5], 6, []
+                for _ in range(n):
+                    i += 1
+                    j = pd.index(b"\x00", i); nm = pd[i:j].decode("utf-8", "replace"); i = j + 1
+                    sc = struct.unpack("<i", pd[i:i + 4])[0]; i += 8
+                    if nm:
+                        pl.append({"name": nm, "score": sc})
+                out["top"] = sorted(pl, key=lambda x: -x["score"])[:5]
+    except (ValueError, IndexError, struct.error):
+        pass
+    _live_cache["cs2"] = (now(), out)
+    return out
+
+
+def disks_live():
+    c = _live_cache.get("disks")
+    if c and now() - c[0] < 30:
+        return c[1]
+    out = []
+    try:
+        for d in disks()[:1]:
+            out.append({"name": "System", "used": d["used"], "size": d["total"]})
+        for d in usb_scan():
+            for v in d["vols"]:
+                if v["mounted"]:
+                    u, f, t = vol_usage(v)
+                    out.append({"name": v["name"], "used": u, "size": t})
+    except Exception:  # noqa: BLE001
+        pass
+    _live_cache["disks"] = (now(), out)
+    return out
+
+
+def streams_live():
+    """Vad som skickas just nu: filer från Filer-appen, Windows-delningen och SFTP."""
+    out = []
+    with live_xfer_lock:
+        for x in live_xfer.values():
+            out.append({"kind": "Filer", "name": x["name"], "who": x["ip"], "pct": int(100 * x["sent"] / x["size"]) if x["size"] else None})
+    c = _live_cache.get("smb")
+    if not c or now() - c[0] > 10:
+        smb = []
+        if not DRY and shutil.which("smbstatus") and unit_active("smb.service") == "active":
+            rc, o = run(["smbstatus", "-L", "--json"], 8)
+            try:
+                for v in (json.loads(o).get("open_files") or {}).values():
+                    nm = os.path.basename(v.get("filename") or "")
+                    if nm and "." in nm:
+                        smb.append({"kind": "Windows", "name": nm, "who": "", "pct": None})
+            except (ValueError, AttributeError):
+                pass
+        sftp = 0
+        if not DRY:
+            rc, o = run(["pgrep", "-c", "-f", "sftp-server"], 5)
+            sftp = int(o.strip() or 0) if rc == 0 else 0
+        c = (now(), smb[:6], sftp)
+        _live_cache["smb"] = c
+    out += c[1]
+    if c[2]:
+        out.append({"kind": "SFTP", "name": f"{c[2]} anslutning" + ("ar" if c[2] > 1 else ""), "who": "", "pct": None})
+    return out[:8]
+
+
 def cs2_care_loop():
     """05:30: uppdatera CS2 när ingen spelar. Kraschar den efteråt installeras CounterStrikeSharp om automatiskt."""
     time.sleep(180)
@@ -5032,6 +5191,7 @@ def main():
     write_sftp_keys()
     threading.Thread(target=selinux_sftp, daemon=True).start()
     threading.Thread(target=wifi_backup, daemon=True).start()
+    threading.Thread(target=live_sampler, daemon=True).start()
     if ensure_tls():
         ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         ctx.minimum_version = ssl.TLSVersion.TLSv1_2

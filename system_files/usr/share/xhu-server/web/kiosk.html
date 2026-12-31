@@ -11,9 +11,12 @@
   <aside>
     <div class="brand">
       <img src="logo.png" alt="" class="logo">
-      <div class="wordmark">XHU GAMING <b>SERVER</b></div>
-      <div id="name" class="name">–</div>
+      <div>
+        <div class="wordmark">XHU GAMING <b>SERVER</b></div>
+        <div id="name" class="name">–</div>
+      </div>
     </div>
+    <div class="time"><div id="clock">--:--</div><div id="date"></div></div>
     <div class="block">
       <div class="lbl">WEBBSIDA</div>
       <div id="addr" class="addr">–</div>
@@ -23,35 +26,27 @@
       <div class="lbl">PARNINGSKOD</div>
       <div id="code" class="code">––– –––</div>
       <div class="ring"><i id="codebar"></i></div>
-      <div class="muted">Skriv koden i <b>xhu Portal → xhu Server</b> på speldatorn, eller på webbsidan i mobilen.</div>
+      <div class="muted">Skriv koden i <b>xhu Portal → xhu Server</b> eller på webbsidan i mobilen.</div>
     </div>
-    <div class="block keys">
-      <div class="lbl">SNABBKOMMANDON</div>
-      <div class="key"><kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>F2</kbd><span>Textskärmen</span></div>
-      <div class="key"><kbd>Alt</kbd><kbd>F1</kbd><span>Tillbaka hit (från texten)</span></div>
-      <div class="key"><kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>F3</kbd><span>Logga in på servern</span></div>
-      <div class="key"><kbd>⏻</kbd><span>Stäng av säkert – tryck en gång</span></div>
+    <div class="keys">
+      <div class="key"><kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>F2</kbd><span>Textskärm</span></div>
+      <div class="key"><kbd>Alt</kbd><kbd>F1</kbd><span>Hit igen</span></div>
+      <div class="key"><kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>F3</kbd><span>Logga in</span></div>
+      <div class="key"><kbd>⏻</kbd><span>Stäng av – tryck en gång</span></div>
     </div>
-    <div class="foot"><span id="clock">--:--</span><span id="date" class="muted"></span></div>
   </aside>
   <main>
-    <div class="grid">
-      <section class="card"><div class="lbl">PROCESSOR</div><div class="big" id="cpu">–</div><div class="bar"><i id="cpub"></i></div><div class="muted" id="cpus"></div></section>
-      <section class="card"><div class="lbl">TEMPERATUR</div><div class="big" id="temp">–</div><div class="bar"><i id="tempb"></i></div><div class="muted" id="temps"></div></section>
-      <section class="card"><div class="lbl">MINNE</div><div class="big" id="mem">–</div><div class="bar"><i id="memb"></i></div><div class="muted" id="mems"></div></section>
-      <section class="card"><div class="lbl">DISK</div><div class="big" id="disk">–</div><div class="bar"><i id="diskb"></i></div><div class="muted" id="disks"></div></section>
-      <section class="card" id="gpucard" hidden><div class="lbl">GRAFIKKORT</div><div class="big" id="gpu">–</div><div class="bar"><i id="gpub"></i></div><div class="muted" id="gpus"></div></section>
-      <section class="card"><div class="lbl">IGÅNG</div><div class="big" id="up">–</div><div class="muted" id="bat"></div></section>
+    <div class="stats" id="stats"></div>
+    <section class="card services"><div class="head"><div class="lbl">TJÄNSTER</div><span class="count" id="svcn"></span></div><div id="svcs" class="svcgrid"></div></section>
+    <div class="side">
+      <section class="card"><div class="head"><div class="lbl">ENHETER</div><span class="count" id="devn"></span></div><div id="devs" class="chips"></div></section>
+      <section class="card cs2"><div class="head"><div class="lbl">CS2 LIVE</div><span class="count" id="cs2n"></span></div><div id="cs2"></div></section>
+    <section class="card streams"><div class="head"><div class="lbl">STRÖMMAR NU</div><span class="count" id="strn"></span></div><div id="str"></div></section>
     </div>
-    <div class="row2">
-      <section class="card svccard"><div class="lbl">TJÄNSTER OCH ADRESSER</div><div id="svcs"></div></section>
-      <div class="side">
-        <section class="card"><div class="lbl">ENHETER</div><div id="devs"></div></section>
-        <section class="card"><div class="lbl">SENASTE</div><div id="events"></div></section>
-      </div>
-    </div>
+    <section class="card disks"><div class="head"><div class="lbl">DISKAR</div><span class="count" id="dskn"></span></div><div id="dsk" class="dgrid"></div></section>
   </main>
 </div>
+<div id="toast" hidden></div>
 <div id="upd" hidden><div class="ucard"><img src="logo.png" alt="" class="ulogo"><div class="wordmark u">XHU GAMING <b>SERVER</b></div><div class="lbl">UPPDATERAR SERVERN</div><div class="upct" id="upct">0 %</div><div class="bar ubar"><i id="ubar"></i></div><div class="uph" id="uph">Förbereder</div><div class="muted" id="udet"></div><div class="muted unote">Stäng inte av servern. Den startar om av sig själv när den är klar.</div></div></div>
 <div id="tsq" hidden><div class="ucard"><div class="lbl">FJÄRRÅTKOMST</div><div class="uph">Skanna med kameran i iPhonen</div><img id="tsimg" class="tsimg" alt=""><div class="muted">Logga in på Tailscale, till exempel med ditt Apple-konto. Sedan når du servern även utanför hemmet.</div></div></div>
 <div id="dim"></div>
