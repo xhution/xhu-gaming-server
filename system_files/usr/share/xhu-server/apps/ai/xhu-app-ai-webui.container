@@ -10,7 +10,8 @@ AutoUpdate=registry
 Network=host
 SecurityLabelDisable=true
 Volume=@DATA@/webui:/app/backend/data
-Environment=PORT=3000
+# 3080 – CS2-panelen använder 3000
+Environment=PORT=3080
 Environment=OLLAMA_BASE_URL=http://127.0.0.1:11434
 Environment=WEBUI_NAME=xhu AI
 Environment=ANONYMIZED_TELEMETRY=false
