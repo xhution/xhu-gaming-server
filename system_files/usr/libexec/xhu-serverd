@@ -48,7 +48,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.22.0"   # höj vid varje ny funktion: 0.18.0 = Filer: visa bilder, filmer, musik och dokument direkt, markera flera och ladda ner som zip
+VERSION = "0.23.0"   # höj vid varje ny funktion: 0.18.0 = Filer: visa bilder, filmer, musik och dokument direkt, markera flera och ladda ner som zip
 PORT = int(os.environ.get("XHU_SERVER_PORT", "8484"))
 TLS_PORT = int(os.environ.get("XHU_SERVER_TLS_PORT", "8443"))
 # Cloudflare Tunnel lämnar trafiken här (bara på 127.0.0.1). Den räknas aldrig som serverns egen skärm.
@@ -1760,6 +1760,7 @@ def status():
         "screen": "text" if os.path.exists(os.path.join(STATE, "text-screen")) else "gui",
         "wifi": wifi_brief(),
         "setup_done": setup_done(),
+        "pcs": mobil_list(),
     }
 
 
@@ -1809,6 +1810,22 @@ def msess_ok(sid):
     if v.get("dev") == "local":
         return True
     return any(hmac.compare_digest(d.get("hash", ""), v.get("dev", "")) for d in load_devices())
+
+
+mobil = {}        # enhets-id -> xhu Mobil på speldatorn {key, port, ip, at}
+
+
+def private_ip(ip):
+    import ipaddress
+    try:
+        a = ipaddress.ip_address(ip.split("%")[0])
+    except ValueError:
+        return False
+    return a.is_private or a in ipaddress.ip_network("100.64.0.0/10")
+
+
+def mobil_list():
+    return [{"id": k, "name": v["name"]} for k, v in mobil.items() if now() - v["at"] < 150]
 
 
 MEDIA_ACTIVE = {"text/html", "application/xhtml+xml", "image/svg+xml", "text/xml", "application/xml",
@@ -2041,8 +2058,18 @@ class H(BaseHTTPRequestHandler):
         self.end_headers()
 
     def proxy(self, path):
-        pre = "/m" if path == "/m" or path.startswith("/m/") else "/cs2"
-        port, label = (8090, "XHU Media Server") if pre == "/m" else (3000, "CS2-panelen")
+        host, extra_cookie = "127.0.0.1", None
+        if path.startswith("/pc/"):
+            pid = path.split("/")[2] if len(path.split("/")) > 2 else ""
+            pc = mobil.get(pid)
+            pre = "/pc/" + pid
+            if not pc or now() - pc["at"] > 150:
+                return self.send(503, ctype="text/html; charset=utf-8",
+                                 body="<p style='font-family:sans-serif'>Speldatorn är inte igång eller xhu Mobil är avstängt.</p>".encode())
+            host, port, label, extra_cookie = pc["ip"].split("%")[0], pc["port"], "xhu Mobil på speldatorn", "xhu=" + pc["key"]
+        else:
+            pre = "/m" if path == "/m" or path.startswith("/m/") else "/cs2"
+            port, label = (8090, "XHU Media Server") if pre == "/m" else (3000, "CS2-panelen")
         q = self.query()
         if self.command == "GET" and q.get("t"):
             with m_lock:
@@ -2065,7 +2092,7 @@ class H(BaseHTTPRequestHandler):
         if pre == "/m" and self.command not in ("GET", "HEAD"):
             return self.send(405, {"error": "finns inte"})
         import http.client
-        hdr = {"Host": f"127.0.0.1:{port}"}
+        hdr = {"Host": f"{host}:{port}"}
         for k in ("Range", "If-None-Match", "If-Modified-Since", "Accept", "Content-Type", "X-Requested-With"):
             if self.headers.get(k):
                 hdr[k] = self.headers[k]
@@ -2074,6 +2101,8 @@ class H(BaseHTTPRequestHandler):
             ck = [c.strip() for c in (self.headers.get("Cookie") or "").split(";") if c.strip().startswith("sid=")]
             if ck:
                 hdr["Cookie"] = "; ".join(ck)
+        if extra_cookie:
+            hdr["Cookie"] = extra_cookie
         body = None
         if self.command == "POST":
             n = int(self.headers.get("Content-Length") or 0)
@@ -2081,7 +2110,7 @@ class H(BaseHTTPRequestHandler):
                 return self.send(413, {"error": "för stor"})
             body = self.rfile.read(n)
         try:
-            c = http.client.HTTPConnection("127.0.0.1", port, timeout=60)
+            c = http.client.HTTPConnection(host, port, timeout=60)
             c.request(self.command, rest, body=body, headers=hdr)
             r = c.getresponse()
         except OSError:
@@ -2097,7 +2126,7 @@ class H(BaseHTTPRequestHandler):
             v = r.getheader(k)
             if v:
                 self.send_header(k, v)
-        if pre == "/cs2":
+        if pre.startswith("/cs2"):
             for k, v in r.getheaders():
                 if k.lower() == "set-cookie":
                     self.send_header("Set-Cookie", re.sub(r"(?i)path=/(?=;|$)", "Path=/cs2/", v))
@@ -2108,9 +2137,10 @@ class H(BaseHTTPRequestHandler):
             if base != "application/pdf":
                 self.send_header("Content-Security-Policy", "sandbox")
         else:
+            js = "'self' 'unsafe-inline'" if pre.startswith("/pc/") else "'self'"   # xhu Mobil-sidan har sitt skript i sidan
             self.send_header("Content-Security-Policy",
                              "default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; "
-                             "script-src 'self'; worker-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'")
+                             f"script-src {js}; worker-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'")
         self.end_headers()
         try:
             while self.command != "HEAD":
@@ -2456,7 +2486,7 @@ class H(BaseHTTPRequestHandler):
                         x["seen"] = int(now())
                 save_devices(devs)
             return self.send(200, status())
-        if path in ("/m", "/cs2") or path.startswith(("/m/", "/cs2/")):
+        if path in ("/m", "/cs2") or path.startswith(("/m/", "/cs2/", "/pc/")):
             return self.proxy(path)
         if path.startswith("/api/term/") or path.startswith("/api/files/"):
             return self.web_get(path)
@@ -2552,7 +2582,7 @@ class H(BaseHTTPRequestHandler):
         path = self.path.split("?", 1)[0]
         if path == "/api/files/up":
             return self.files_upload()
-        if path == "/cs2" or path.startswith("/cs2/"):
+        if path == "/cs2" or path.startswith(("/cs2/", "/pc/")):
             return self.proxy(path)
         try:
             data = self.body()
@@ -2561,11 +2591,22 @@ class H(BaseHTTPRequestHandler):
         ip = self.peer()
         if path.startswith("/api/term/") or path.startswith("/api/files/"):
             return self.web_post(path, data, ip)
+        if path == "/api/pc/mobil":     # speldatorn berättar att xhu Mobil är igång (för /pc/ via serverns adress)
+            d = find_device(self.token())
+            if not d or self.via_tunnel:
+                return self.send(401, {"error": "inte parad"})
+            key, port, ip = str(data.get("key") or ""), int(data.get("port") or 0), self.peer()
+            if not re.fullmatch(r"[A-Za-z0-9_-]{8,128}", key) or not 1024 <= port <= 65535 or not private_ip(ip):
+                return self.send(400, {"error": "ogiltigt"})
+            mobil[d["id"]] = {"key": key, "port": port, "ip": ip, "at": now(), "name": d["name"]}
+            return self.send(200, {"ok": True})
         if path == "/api/media/open":
             d = find_device(self.token())
             if not d:
                 return self.send(401, {"error": "inte parad"})
             to = "cs2" if data.get("to") == "cs2" else "m"
+            if str(data.get("to") or "").startswith("pc:") and str(data["to"])[3:] in mobil:
+                to = "pc/" + str(data["to"])[3:]
             tk = secrets.token_urlsafe(24)
             with m_lock:
                 for k_ in [k for k, v in m_tickets.items() if v["until"] < now()]:

@@ -34,7 +34,7 @@ async function openVia(to) {
 }
 $('q-media')?.addEventListener('click', () => openVia('m'));
 $('q-cs2')?.addEventListener('click', () => openVia('cs2'));
-let pendingOpen = (() => { const o = new URLSearchParams(location.search).get('open'); return o === 'm' || o === 'cs2' ? o : null; })();
+let pendingOpen = (() => { const o = new URLSearchParams(location.search).get('open') || ''; return o === 'm' || o === 'cs2' ? o : o.startsWith('pc/') ? 'pc:' + o.slice(3) : null; })();
 
 function show(paired) { $('pair').hidden = paired; $('dash').hidden = !paired; }
 
@@ -46,6 +46,8 @@ async function refresh() {
   if (!r.ok) return;
   const s = r.j; show(true); $('dot').classList.add('on');
   wizAuto(s);
+  const pcs = $('q-pcs');
+  if (pcs) { pcs.replaceChildren(); for (const p of s.pcs || []) { const b = el('button', 'qbtn'); b.append('🖥', el('span', null, p.name + ' (xhu Mobil)')); b.onclick = () => openVia('pc:' + p.id); pcs.append(b); } }
   if (pendingOpen) { const o = pendingOpen; pendingOpen = null; history.replaceState(null, '', '/'); openVia(o); return; }
   $('name').textContent = s.name; $('ver').textContent = s.version;
   $('up').textContent = 'Igång ' + since(s.uptime);
