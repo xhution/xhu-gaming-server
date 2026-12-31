@@ -48,7 +48,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.20.1"   # höj vid varje ny funktion: 0.18.0 = Filer: visa bilder, filmer, musik och dokument direkt, markera flera och ladda ner som zip
+VERSION = "0.21.0"   # höj vid varje ny funktion: 0.18.0 = Filer: visa bilder, filmer, musik och dokument direkt, markera flera och ladda ner som zip
 PORT = int(os.environ.get("XHU_SERVER_PORT", "8484"))
 TLS_PORT = int(os.environ.get("XHU_SERVER_TLS_PORT", "8443"))
 # Cloudflare Tunnel lämnar trafiken här (bara på 127.0.0.1). Den räknas aldrig som serverns egen skärm.
@@ -1740,7 +1740,18 @@ def status():
         "tunnel": tunnel_status(),
         "screen": "text" if os.path.exists(os.path.join(STATE, "text-screen")) else "gui",
         "wifi": wifi_brief(),
+        "setup_done": setup_done(),
     }
+
+
+def setup_done():
+    """Har den guidade inställningen körts? Servrar som redan är inställda räknas som klara."""
+    if os.path.exists(os.path.join(STATE, "setup-done")):
+        return True
+    try:
+        return ts_status()["state"] == "på" or tunnel_status().get("on") or any(a.get("installed") for a in apps_list("x"))
+    except Exception:  # noqa: BLE001
+        return False
 
 
 # ---------- Media Server genom serverns egen adress ----------
@@ -2766,6 +2777,11 @@ class H(BaseHTTPRequestHandler):
                     sh(["tailscale", "down" if act == "remote_off" else "logout"], 30)
                     add_event("remote", "Fjärråtkomst är av", "Servern nås bara hemma.")
                 _ts_cache[0] = 0
+                return self.send(200, {"ok": True})
+            if act == "setup_done":
+                with open(os.path.join(STATE, "setup-done"), "w") as f:
+                    f.write(str(int(now())))
+                add_event("info", "Grundinställningen är klar", "Allt kan ändras senare i appen.", source=d["id"])
                 return self.send(200, {"ok": True})
             if act == "rename":
                 n = set_server_name(data.get("name", ""))

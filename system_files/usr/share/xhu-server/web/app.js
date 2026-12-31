@@ -45,6 +45,7 @@ async function refresh() {
   if (r.status === 401) { token = null; store.set(null); show(false); return; }
   if (!r.ok) return;
   const s = r.j; show(true); $('dot').classList.add('on');
+  wizAuto(s);
   if (pendingOpen) { const o = pendingOpen; pendingOpen = null; history.replaceState(null, '', '/'); openVia(o); return; }
   $('name').textContent = s.name; $('ver').textContent = s.version;
   $('up').textContent = 'Igång ' + since(s.uptime);
@@ -811,3 +812,81 @@ function renderWifi(j, scanned) {
   }
 }
 setInterval(() => loadWifi(false), 20000); setTimeout(() => loadWifi(false), 1200);
+
+// ---------- guidad inställning ----------
+// Visar ett kort i taget med förklaring och Nästa/Hoppa över. Korten är samma som vanligt,
+// så det man ställer in här är exakt det som syns i appen efteråt.
+const WIZ = [
+  { intro: true, title: 'Välkommen till din xhu gaming server', html: `<p>Vi går igenom det viktigaste på några minuter. Allt kan hoppas över och ändras senare.</p>
+    <ul><li>Namn och internet (kabel eller wifi)</li><li>Nå servern utanför hemmet</li><li>Dela filer med Windows och diskar</li><li>Terminal, notiser och säkerhetskopia</li><li>Appar: Media Server och CS2-server</li></ul>` },
+  { name: true, title: 'Vad ska servern heta?', html: '<p>Namnet syns på speldatorn, i Windows och i mobilen.</p>' },
+  { card: 'wificard', title: 'Internet hemma', html: '<p><b>Kabel</b> är snabbast och stabilast. Vill du kunna ställa laptopen var som helst kan du ansluta till wifi här – sitter kabeln i används den först ändå.</p>' },
+  { ask: 'away', title: 'Vill du nå servern när du inte är hemma?', options: [
+      ['ts', 'Ja, med Tailscale (rekommenderas)', 'Säkrast och fungerar för allt: serverappen, Filer, Windows-delning, terminalen och CS2. Gratis app i mobilen och på datorn.'],
+      ['cf', 'Ja, med min egen adress (Cloudflare)', 'Serverappen, Media Server och CS2-panelen på t.ex. xhuserver.joachimkantola.se – utan app. Windows-delning och terminal fungerar inte den vägen.'],
+      ['both', 'Båda', 'Egen adress för det vanliga, Tailscale när du behöver allt.'],
+      ['home', 'Nej, bara hemma', 'Du kan slå på det senare.']] },
+  { card: 'remotecard', when: (w) => ['ts', 'both'].includes(w.away), title: 'Tailscale', html: '<p>Tryck <b>Slå på</b> och logga in med ett Apple- eller Google-konto. Installera sedan appen Tailscale i mobilen och logga in med samma konto.</p>' },
+  { card: 'tunnelcard', when: (w) => ['cf', 'both'].includes(w.away), title: 'Egen adress', html: '<p>Följ stegen i rutan nedanför. Det görs en gång i Cloudflare, sedan sköter servern resten.</p>' },
+  { card: 'smbcard', title: 'Se filerna i Windows', html: '<p>Slå på <b>Dela med Windows</b>, välj ett lösenord och välj om allt eller bara vissa mappar ska delas. Servern syns sedan under <b>Nätverk</b> i Utforskaren.</p>' },
+  { card: 'usbcard', title: 'USB-diskar', html: '<p>Sitter det diskar i servern visas de här. Välj vad de ska användas till – inget formateras utan att du säger det.</p>' },
+  { card: 'poolcard', title: 'Delat lager', html: '<p>Har du flera diskar kan de synas som en enda stor mapp. Hoppa över om du bara har en disk.</p>' },
+  { card: 'sshcard', title: 'Filer och terminal', html: '<p><b>Filer (SFTP)</b> låter speldatorn och mobilen nå filerna. <b>Terminalen</b> behövs bara om du vill skriva kommandon – den kan vara av.</p>' },
+  { card: 'pushcard', title: 'Notiser i mobilen', html: '<p>Få en notis när en disk börjar gå sönder, när servern blir varm eller när strömmen går. Enklast är appen <b>ntfy</b>.</p>' },
+  { card: 'srvbcard', title: 'Säkerhetskopia av servern', html: '<p>Inställningar, parade enheter och appar sparas varje natt på en USB-disk, så servern kan återställas om något händer.</p>' },
+  { card: 'appar', title: 'Appar', html: '<p><b>XHU Media Server</b>: filmer och bilder till TV:n och mobilen. <b>CS2-server</b>: din egen Counter-Strike-server med panel. Tryck <b>Installera</b> på det du vill ha.</p>' },
+  { done: true, title: 'Klart!', html: '<p>Servern är inställd. Allt finns kvar som vanliga rutor i appen, och du kan köra den här guiden igen under <b>Styr servern</b>.</p>' },
+];
+let wiz = null;
+function wizSteps() { return WIZ.filter((s) => !s.when || s.when(wiz.ans)); }
+function wizShow() {
+  const steps = wizSteps(), s = steps[wiz.i];
+  document.querySelectorAll('.wizshow').forEach((e) => e.classList.remove('wizshow'));
+  const intro = $('wizintro'); intro.replaceChildren(); intro.hidden = false; intro.classList.add('wizshow');
+  intro.append(el('div', 'lbl', `STEG ${wiz.i + 1} AV ${steps.length}`), el('h2', null, s.title));
+  const body = el('div'); body.innerHTML = s.html || ''; intro.append(body);
+  if (s.name) {
+    const i = el('input'); i.maxLength = 40; i.placeholder = 'Serverns namn'; i.value = $('name').textContent || ''; i.id = 'wizname'; intro.append(i);
+  }
+  if (s.ask) {
+    for (const [v, t, d] of s.options) {
+      const l = el('label', 'wizopt'); const r = el('input'); r.type = 'radio'; r.name = 'wiz-' + s.ask; r.value = v; r.checked = wiz.ans[s.ask] === v;
+      r.addEventListener('change', () => { wiz.ans[s.ask] = v; });
+      const tx = el('div'); tx.append(el('b', null, t), el('span', 'muted', d)); l.append(r, tx); intro.append(l);
+    }
+  }
+  if (s.card) { const c = $(s.card); if (c) { c.classList.add('wizshow'); c.before(intro); } }
+  $('wizstep').textContent = '';
+  $('wizprog').style.width = `${Math.round(100 * wiz.i / (steps.length - 1))}%`;
+  $('wizback').style.visibility = wiz.i ? 'visible' : 'hidden';
+  $('wizskip').hidden = !!(s.done || s.intro);
+  $('wiznext').textContent = s.done ? 'Klar' : s.intro ? 'Kör igång' : 'Nästa';
+  window.scrollTo({ top: 0 });
+}
+function wizStart() {
+  wiz = { i: 0, ans: { away: 'ts' } };
+  document.body.classList.add('wiz'); $('wizbar').hidden = false; wizShow();
+}
+async function wizEnd() {
+  document.body.classList.remove('wiz'); $('wizbar').hidden = true; $('wizintro').hidden = true;
+  document.querySelectorAll('.wizshow').forEach((e) => e.classList.remove('wizshow'));
+  wiz = null; await admin('setup_done'); refresh();
+}
+$('wizbtn')?.addEventListener('click', wizStart);
+$('wizback')?.addEventListener('click', () => { if (wiz && wiz.i > 0) { wiz.i--; wizShow(); } });
+$('wizskip')?.addEventListener('click', () => { if (wiz) { wiz.i++; wizShow(); } });
+$('wiznext')?.addEventListener('click', async () => {
+  if (!wiz) return;
+  const s = wizSteps()[wiz.i];
+  if (s.done) return wizEnd();
+  if (s.name) {
+    const n = ($('wizname').value || '').trim();
+    if (n && n !== $('name').textContent) { const r = await admin('rename', { name: n }); if (!r.ok) { alert(r.j.error || 'Ogiltigt namn'); return; } refresh(); }
+  }
+  wiz.i++; wizShow();
+});
+let wizAsked = false;
+function wizAuto(s) {   // första gången efter parningen: starta guiden av sig själv
+  if (wizAsked || wiz || s.setup_done !== false) return;
+  wizAsked = true; wizStart();
+}

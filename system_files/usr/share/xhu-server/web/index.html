@@ -71,13 +71,16 @@
       <div class="ctrl"><input id="newname" maxlength="40" placeholder="Serverns namn" aria-label="Serverns namn"><button id="rename">Byt namn</button></div>
       <div class="row upd"><div><b id="updt">Uppdateringar</b><div class="muted" id="updv"></div></div><button id="updbtn">Sök</button></div>
       <div id="updp" class="updp" hidden><div class="updh"><b id="updph">Förbereder</b><b id="updpct">0 %</b></div><div class="bar big"><i id="updbar"></i></div><div class="muted" id="updd"></div></div>
+      <div class="row"><div><b>Guidad inställning</b><div class="muted">Gå igenom internet, fjärråtkomst, delning, appar och notiser steg för steg.</div></div><button id="wizbtn">Starta</button></div>
       <div class="ctrl"><button id="reboot">Starta om</button><button id="poweroff" class="danger">Stäng av</button></div>
       <div class="row"><div><b>Skärmen när servern startar</b><div class="muted" id="scrt">Grafisk: tjänster, adresser och kod. Text: samma sak, utan grafik.</div></div><div class="seg"><button id="scr-gui">Grafisk</button><button id="scr-text">Text</button></div></div>
       <p class="muted" id="ctrlmsg"></p>
     </div>
+    <div class="card wizcard" id="wizintro" hidden></div>
     <button id="logout" class="ghost">Koppla bort den här enheten</button>
   </section>
 </main>
+<div id="wizbar" hidden><div class="wizp"><i id="wizprog"></i></div><div class="wizrow"><button id="wizback" class="ghost">Tillbaka</button><span id="wizstep" class="muted"></span><button id="wizskip" class="ghost">Hoppa över</button><button id="wiznext" class="lime">Nästa</button></div></div>
 <footer class="muted">xhu gaming server <span id="ver"></span></footer>
 <script src="app.js"></script>
 </body>

@@ -103,3 +103,18 @@ label.pick input{width:20px;height:20px;accent-color:var(--lime)}
 
 .wifichip{display:inline-block;margin-top:6px;text-decoration:none}
 .wifichip.off{background:rgba(255,255,255,.06);color:#aaa}
+
+/* guidad inställning: ett kort i taget, knappar längst ner */
+body.wiz #dash > .card:not(.wizshow), body.wiz #dash > .grid, body.wiz #dash > #logout { display: none !important; }
+body.wiz #dash { padding-bottom: 110px; }
+.wizcard h2 { margin: 4px 0 8px; }
+.wizcard p { line-height: 1.5; }
+.wizcard ul { margin: 6px 0 0 18px; padding: 0; line-height: 1.7; }
+#wizbar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 50; background: rgba(10,10,10,.96); border-top: 1px solid #2a2a2a; padding: 10px 14px calc(10px + env(safe-area-inset-bottom)); }
+.wizp { height: 4px; background: #222; border-radius: 4px; overflow: hidden; margin-bottom: 10px; }
+.wizp i { display: block; height: 100%; background: var(--lime); width: 0; transition: width .2s; }
+.wizrow { display: flex; gap: 8px; align-items: center; max-width: 760px; margin: 0 auto; }
+.wizrow #wizstep { flex: 1; text-align: center; font-size: 12px; }
+.wizopt { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border: 1px solid #2a2a2a; border-radius: 12px; margin: 8px 0; cursor: pointer; }
+.wizopt input { margin-top: 3px; }
+.wizopt b { display: block; }
