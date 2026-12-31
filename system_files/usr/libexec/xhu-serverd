@@ -48,7 +48,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.24.0"   # höj vid varje ny funktion: 0.18.0 = Filer: visa bilder, filmer, musik och dokument direkt, markera flera och ladda ner som zip
+VERSION = "0.25.0"   # höj vid varje ny funktion: 0.18.0 = Filer: visa bilder, filmer, musik och dokument direkt, markera flera och ladda ner som zip
 PORT = int(os.environ.get("XHU_SERVER_PORT", "8484"))
 TLS_PORT = int(os.environ.get("XHU_SERVER_TLS_PORT", "8443"))
 # Cloudflare Tunnel lämnar trafiken här (bara på 127.0.0.1). Den räknas aldrig som serverns egen skärm.
@@ -1887,6 +1887,42 @@ def wifi_status():
         if len(f) >= 3 and f[1] in ("802-11-wireless", "wifi"):
             saved.append({"name": f[0], "active": f[2] in ("yes", "ja")})
     return {"ok": True, "radio": radio, "device": dev, "connected": conn, "signal": sig, "ip": ip, "saved": saved, "wired": wired}
+
+
+WIFI_ALWAYS = os.path.join(STATE, "wifi-always")     # finns filen: wifi är på även när kabeln sitter i
+
+
+def wifi_backup():
+    """Wifi som reserv: med kabel i stängs wifi-anslutningen av, utan kabel kopplas wifi in igen.
+    Annars syns servern två gånger i spelens LAN-lista (en gång per adress) och samma spel svarar på två adresser."""
+    off_by_us = False
+    while True:
+        time.sleep(20)
+        if DRY or not shutil.which("nmcli"):
+            continue
+        try:
+            rc, out = run(["nmcli", "-t", "-f", "DEVICE,TYPE,STATE", "device"], 15)
+            wifi, wifi_on, wired = "", False, False
+            for line in out.splitlines():
+                f = nm_split(line)
+                if len(f) < 3:
+                    continue
+                if f[1] == "wifi" and not wifi:
+                    wifi, wifi_on = f[0], f[2].startswith("connected") or f[2] == "ansluten"
+                if f[1] == "ethernet" and (f[2].startswith("connected") or f[2] == "ansluten"):
+                    wired = True
+            if not wifi:
+                continue
+            if wired and wifi_on and not os.path.exists(WIFI_ALWAYS):
+                if run(["nmcli", "device", "disconnect", wifi], 20)[0] == 0:
+                    off_by_us = True
+                    add_event("info", "Kabel ansluten – wifi vilar som reserv")
+            elif not wired and not wifi_on and (off_by_us or not os.path.exists(WIFI_ALWAYS)):
+                if run(["nmcli", "device", "connect", wifi], 40)[0] == 0:
+                    off_by_us = False
+                    add_event("info", "Kabeln borta – servern använder wifi")
+        except Exception:
+            pass
 
 
 _wifi_cache = [0, None]
@@ -4992,6 +5028,7 @@ def main():
     cpu_percent()
     write_sftp_keys()
     threading.Thread(target=selinux_sftp, daemon=True).start()
+    threading.Thread(target=wifi_backup, daemon=True).start()
     if ensure_tls():
         ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         ctx.minimum_version = ssl.TLSVersion.TLSv1_2

@@ -772,7 +772,7 @@ function renderWifi(j, scanned) {
   const box = $('wifi'); if (!box) return; box.replaceChildren();
   if (!j.ok) { box.append(el('p', 'muted', j.error || 'Wifi fungerar inte än.')); return; }
   const row = el('div', 'item'); const left = el('div');
-  left.append(el('b', null, j.connected ? `Ansluten till ${j.connected}` : 'Inte ansluten'),
+  left.append(el('b', null, j.connected ? `Ansluten till ${j.connected}` : j.wired && j.saved && j.saved.length ? 'Vilar som reserv – kabeln används' : 'Inte ansluten'),
     el('div', 'muted', j.connected ? `${bars(j.signal)} ${j.signal != null ? j.signal + ' %' : ''}${j.ip ? ' · ' + j.ip : ''}` : (j.radio ? 'Tryck Sök för att välja nätverk' : 'Wifi är avstängt')));
   const t = el('button', j.radio ? 'lime' : '', j.radio ? 'På' : 'Av');
   t.addEventListener('click', () => wifiAct({ action: 'wifi_radio', on: !j.radio }));
