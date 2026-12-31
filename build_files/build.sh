@@ -6,6 +6,13 @@ dnf5 install -y avahi nss-mdns firewalld lm_sensors smartmontools python3 hostna
   wol ethtool nano rsync e2fsprogs openssh-server openssl curl \
   ntfs-3g exfatprogs dosfstools qrencode glibc-langpack-sv
 
+# Trådlöst nätverk: NetworkManager med wifi och firmware för vanliga wifi-kort
+# (MSI GT72 har ett Killer/Qualcomm Atheros-kort som behöver ath10k-firmware)
+dnf5 install -y NetworkManager NetworkManager-wifi wpa_supplicant iw
+for p in atheros-firmware iwlwifi-mvm-firmware iwlwifi-dvm-firmware realtek-firmware brcmfmac-firmware mt7xxx-firmware; do
+  dnf5 install -y "$p" || echo "VARNING: $p saknas"
+done
+
 # Windows-delning (SMB): Samba + wsdd så att servern syns under Nätverk i Utforskaren. Av tills den slås på i appen.
 dnf5 install -y samba samba-common-tools wsdd || dnf5 install -y samba samba-common-tools
 systemctl disable smb.service nmb.service wsdd.service 2>/dev/null || true

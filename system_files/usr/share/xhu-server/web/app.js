@@ -744,3 +744,64 @@ for (const [id, mode] of [['scr-gui', 'gui'], ['scr-text', 'text']]) {
     refresh();
   });
 }
+
+// ---------- trådlöst nätverk ----------
+let wifiBusy = false, wifiForm = false;
+async function loadWifi(scan) {
+  if (wifiBusy || (wifiForm && !scan)) return;
+  const r = await api('/api/wifi' + (scan ? '?scan=1' : '')); if (r.ok) renderWifi(r.j, scan);
+}
+async function wifiAct(body, msg) {
+  wifiBusy = true; const box = $('wifi'); if (msg) box.prepend(el('p', 'muted', msg));
+  const q = await api('/api/admin', { method: 'POST', body: JSON.stringify(body) });
+  wifiBusy = false; wifiForm = false;
+  if (!q.ok) { alert(q.j.error || 'Det gick inte'); loadWifi(); return; }
+  renderWifi(q.j.wifi);
+}
+const bars = (s) => s == null ? '' : s > 70 ? '▂▄▆█' : s > 45 ? '▂▄▆' : s > 20 ? '▂▄' : '▂';
+function renderWifi(j, scanned) {
+  const box = $('wifi'); if (!box) return; box.replaceChildren();
+  if (!j.ok) { box.append(el('p', 'muted', j.error || 'Wifi fungerar inte än.')); return; }
+  const row = el('div', 'item'); const left = el('div');
+  left.append(el('b', null, j.connected ? `Ansluten till ${j.connected}` : 'Inte ansluten'),
+    el('div', 'muted', j.connected ? `${bars(j.signal)} ${j.signal != null ? j.signal + ' %' : ''}${j.ip ? ' · ' + j.ip : ''}` : (j.radio ? 'Tryck Sök för att välja nätverk' : 'Wifi är avstängt')));
+  const t = el('button', j.radio ? 'lime' : '', j.radio ? 'På' : 'Av');
+  t.addEventListener('click', () => wifiAct({ action: 'wifi_radio', on: !j.radio }));
+  row.append(left, t); box.append(row);
+  if (j.wired) box.append(el('p', 'muted', 'Kabeln används först när den sitter i – wifi tar över när du drar ur den.'));
+  if (j.radio) {
+    const sb = el('button', scanned ? '' : 'lime', scanned ? 'Sök igen' : 'Sök nätverk');
+    sb.addEventListener('click', () => { sb.disabled = true; sb.textContent = 'Söker …'; wifiForm = true; loadWifi(true); });
+    box.append(sb);
+  }
+  for (const n of j.networks || []) {
+    const it = el('div', 'item'); const l = el('div');
+    l.append(el('b', null, n.ssid), el('div', 'muted', `${bars(n.signal)} ${n.signal} %${n.secure ? ' · 🔒' : ' · öppet'}${n.inuse ? ' · ansluten' : ''}`));
+    it.append(l);
+    if (!n.inuse) {
+      const c = el('button', null, 'Anslut');
+      c.addEventListener('click', () => {
+        wifiForm = true;
+        const known = (j.saved || []).some((s) => s.name === n.ssid);
+        if (!n.secure || known) { wifiAct({ action: 'wifi_connect', ssid: n.ssid }, `Ansluter till ${n.ssid} …`); return; }
+        const f = el('div', 'form'); const i = el('input'); i.type = 'password'; i.autocomplete = 'off'; i.placeholder = `Lösenord till ${n.ssid}`;
+        const b = el('div', 'btns'); const ok = el('button', 'lime', 'Anslut'); const no = el('button', null, 'Avbryt'); b.append(ok, no);
+        ok.addEventListener('click', () => wifiAct({ action: 'wifi_connect', ssid: n.ssid, password: i.value }, `Ansluter till ${n.ssid} …`));
+        no.addEventListener('click', () => { wifiForm = false; f.remove(); });
+        f.append(i, b); it.after(f); i.focus();
+      });
+      it.append(c);
+    }
+    box.append(it);
+  }
+  const saved = (j.saved || []).filter((s) => !s.active);
+  if (saved.length) {
+    box.append(el('div', 'lbl', 'SPARADE NÄTVERK'));
+    for (const s of saved) {
+      const it = el('div', 'item'); it.append(el('b', null, s.name));
+      const g = el('button', null, 'Glöm'); g.addEventListener('click', () => { if (confirm(`Glömma ${s.name}?`)) wifiAct({ action: 'wifi_forget', name: s.name }); });
+      it.append(g); box.append(it);
+    }
+  }
+}
+setInterval(() => loadWifi(false), 20000); setTimeout(() => loadWifi(false), 1200);

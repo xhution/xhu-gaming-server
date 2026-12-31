@@ -48,7 +48,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.19.0"   # höj vid varje ny funktion: 0.18.0 = Filer: visa bilder, filmer, musik och dokument direkt, markera flera och ladda ner som zip
+VERSION = "0.20.0"   # höj vid varje ny funktion: 0.18.0 = Filer: visa bilder, filmer, musik och dokument direkt, markera flera och ladda ner som zip
 PORT = int(os.environ.get("XHU_SERVER_PORT", "8484"))
 TLS_PORT = int(os.environ.get("XHU_SERVER_TLS_PORT", "8443"))
 # Cloudflare Tunnel lämnar trafiken här (bara på 127.0.0.1). Den räknas aldrig som serverns egen skärm.
@@ -1777,6 +1777,126 @@ MEDIA_ACTIVE = {"text/html", "application/xhtml+xml", "image/svg+xml", "text/xml
                 "text/javascript", "application/javascript"}
 
 
+# ---------- trådlöst nätverk (Wi-Fi via NetworkManager) ----------
+
+def nm_split(line):
+    """nmcli -t: fält delas med ':' och ett kolon i ett värde skrivs med bakstreck före."""
+    out, cur, esc = [], "", False
+    for ch in line:
+        if esc:
+            cur += ch; esc = False
+        elif ch == "\\":
+            esc = True
+        elif ch == ":":
+            out.append(cur); cur = ""
+        else:
+            cur += ch
+    out.append(cur)
+    return out
+
+
+def wifi_status():
+    if DRY:
+        return {"ok": True, "radio": True, "device": "wlp4s0", "connected": "Hemma", "signal": 74, "ip": "192.168.0.61",
+                "saved": [{"name": "Hemma", "active": True}], "wired": True}
+    if not shutil.which("nmcli"):
+        return {"ok": False, "error": "Wi-Fi finns inte i den här versionen – tryck Uppdatera först."}
+    rc, out = run(["nmcli", "-t", "-f", "DEVICE,TYPE,STATE,CONNECTION", "device"], 15)
+    dev, conn, wired = "", "", False
+    for line in out.splitlines():
+        f = nm_split(line)
+        if len(f) < 4:
+            continue
+        if f[1] == "wifi" and not dev:
+            dev = f[0]
+            conn = f[3] if f[2].startswith("connected") or f[2] == "ansluten" else ""
+        if f[1] == "ethernet" and f[2].startswith("connected"):
+            wired = True
+    if not dev:
+        return {"ok": False, "error": "Hittar inget wifi-kort. Är wifi avstängt med en knapp på datorn (Fn + flygplan)?", "wired": wired}
+    rc, r = run(["nmcli", "radio", "wifi"], 10)
+    radio = r.strip() in ("enabled", "aktiverad")
+    sig, ip = None, ""
+    if conn:
+        rc, lst = run(["nmcli", "-t", "-f", "IN-USE,SIGNAL", "device", "wifi", "list", "ifname", dev, "--rescan", "no"], 15)
+        for line in lst.splitlines():
+            f = nm_split(line)
+            if f and f[0] == "*" and len(f) > 1 and f[1].isdigit():
+                sig = int(f[1])
+        rc, a = run(["nmcli", "-t", "-g", "IP4.ADDRESS", "device", "show", dev], 10)
+        ip = (a.split("|")[0].split("/")[0]).strip()
+    saved = []
+    rc, cl = run(["nmcli", "-t", "-f", "NAME,TYPE,ACTIVE", "connection", "show"], 15)
+    for line in cl.splitlines():
+        f = nm_split(line)
+        if len(f) >= 3 and f[1] in ("802-11-wireless", "wifi"):
+            saved.append({"name": f[0], "active": f[2] in ("yes", "ja")})
+    return {"ok": True, "radio": radio, "device": dev, "connected": conn, "signal": sig, "ip": ip, "saved": saved, "wired": wired}
+
+
+def wifi_scan():
+    if DRY:
+        return [{"ssid": "Hemma", "signal": 74, "secure": True, "inuse": True}, {"ssid": "Grannen 5G", "signal": 40, "secure": True, "inuse": False},
+                {"ssid": "Öppet kafé", "signal": 22, "secure": False, "inuse": False}]
+    rc, out = run(["nmcli", "-t", "-f", "IN-USE,SSID,SIGNAL,SECURITY", "device", "wifi", "list", "--rescan", "yes"], 30)
+    best = {}
+    for line in out.splitlines():
+        f = nm_split(line)
+        if len(f) < 4 or not f[1]:
+            continue
+        sig = int(f[2]) if f[2].isdigit() else 0
+        cur = best.get(f[1])
+        if not cur or sig > cur["signal"] or f[0] == "*":
+            best[f[1]] = {"ssid": f[1], "signal": max(sig, cur["signal"] if cur else 0), "secure": f[3] not in ("", "--"),
+                          "inuse": f[0] == "*" or bool(cur and cur["inuse"])}
+    return sorted(best.values(), key=lambda x: (-x["inuse"], -x["signal"]))[:30]
+
+
+def wifi_connect(ssid, pw):
+    ssid = str(ssid or "")
+    if not ssid or len(ssid.encode()) > 32 or any(c in ssid for c in "\n\r\x00"):
+        return False, "Välj ett nätverk."
+    pw = str(pw or "")
+    if pw and (len(pw) < 8 or len(pw) > 63 or any(c in pw for c in "\n\r\x00")):
+        return False, "Wifi-lösenordet ska vara 8–63 tecken."
+    if DRY:
+        return True, f"Ansluten till {ssid}"
+    run(["nmcli", "radio", "wifi", "on"], 10)
+    cmd = ["nmcli", "-w", "40", "device", "wifi", "connect", ssid]
+    if pw:
+        cmd += ["password", pw]
+    rc, out = run(cmd, 60)
+    if rc != 0:
+        low = out.lower()
+        if "secrets were required" in low or "802-1x" in low or "password" in low or "psk" in low:
+            return False, "Fel lösenord – prova igen."
+        if "no network with ssid" in low:
+            return False, "Hittar inte nätverket längre – tryck Sök igen."
+        return False, "Det gick inte att ansluta: " + out.splitlines()[-1][:160] if out else "Det gick inte att ansluta."
+    # anslut även efter omstart, och hellre kabeln när den sitter i
+    run(["nmcli", "connection", "modify", ssid, "connection.autoconnect", "yes", "ipv4.route-metric", "600"], 15)
+    add_event("wifi", f"Ansluten till wifi: {ssid}", "")
+    return True, f"Ansluten till {ssid}"
+
+
+def wifi_action(data):
+    a = data.get("action")
+    if a == "wifi_connect":
+        return wifi_connect(data.get("ssid"), data.get("password"))
+    if a == "wifi_forget":
+        name = str(data.get("name") or "")
+        if DRY:
+            return True, "Glömd"
+        rc, out = run(["nmcli", "connection", "delete", "id", name], 20)
+        return (rc == 0), ("Glömd" if rc == 0 else out[-160:])
+    if a == "wifi_radio":
+        on = bool(data.get("on"))
+        if not DRY:
+            run(["nmcli", "radio", "wifi", "on" if on else "off"], 15)
+        return True, "Wifi på" if on else "Wifi av"
+    return False, "okänd åtgärd"
+
+
 # ---------- http ----------
 
 class H(BaseHTTPRequestHandler):
@@ -2258,6 +2378,13 @@ class H(BaseHTTPRequestHandler):
             pi = power_info()
             return self.send(200, {"push": push_conf_public(), "smart": list(smart_load().values()), "srvbackup": srvb_public(),
                                    "power": pi, "places": [o for o in place_options() if o["id"]]})
+        if path == "/api/wifi":
+            if not find_device(self.token()):
+                return self.send(401, {"error": "inte parad"})
+            st = wifi_status()
+            if self.query().get("scan") and st.get("ok"):
+                st["networks"] = wifi_scan()
+            return self.send(200, st)
         if path == "/api/smb":
             if not find_device(self.token()):
                 return self.send(401, {"error": "inte parad"})
@@ -2476,6 +2603,11 @@ class H(BaseHTTPRequestHandler):
             if act == "power_limit":
                 ok, msg = power_set_limit(data.get("pct", 80))
                 return self.send(200 if ok else 400, {"message": msg, **({} if ok else {"error": msg})})
+            if act in ("wifi_connect", "wifi_forget", "wifi_radio"):
+                if self.via_tunnel:
+                    return self.send(403, {"error": "Wifi ställs in hemma eller via Tailscale – annars kan du tappa kontakten med servern."})
+                ok, msg = wifi_action({**data, "action": act})
+                return self.send(200 if ok else 400, {"message": msg, **({} if ok else {"error": msg}), "wifi": wifi_status()})
             if act == "smb_set":        # Windows-delning: på/av, vad som delas och lösenordet
                 if self.via_tunnel:
                     return self.send(403, {"error": "Windows-delningen ställs in hemma eller via Tailscale."})
