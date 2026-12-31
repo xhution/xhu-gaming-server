@@ -13,6 +13,12 @@ for p in atheros-firmware iwlwifi-mvm-firmware iwlwifi-dvm-firmware realtek-firm
   dnf5 install -y "$p" || echo "VARNING: $p saknas"
 done
 
+# SSH-nycklarna som xhu-serverd skriver ligger i /var/lib/xhu-sftp och /var/lib/xhu-ssh.
+# SELinux måste märka dem som SSH-nycklar, annars nekar sshd dem (Permission denied (publickey)).
+dnf5 install -y policycoreutils-python-utils || true
+semanage fcontext -a -t ssh_home_t '/var/lib/xhu-sftp(/.*)?' 2>/dev/null || semanage fcontext -m -t ssh_home_t '/var/lib/xhu-sftp(/.*)?' || true
+semanage fcontext -a -t ssh_home_t '/var/lib/xhu-ssh(/.*)?' 2>/dev/null || semanage fcontext -m -t ssh_home_t '/var/lib/xhu-ssh(/.*)?' || true
+
 # Windows-delning (SMB): Samba + wsdd så att servern syns under Nätverk i Utforskaren. Av tills den slås på i appen.
 dnf5 install -y samba samba-common-tools wsdd || dnf5 install -y samba samba-common-tools
 systemctl disable smb.service nmb.service wsdd.service 2>/dev/null || true

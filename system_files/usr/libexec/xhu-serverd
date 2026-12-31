@@ -48,7 +48,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.21.0"   # höj vid varje ny funktion: 0.18.0 = Filer: visa bilder, filmer, musik och dokument direkt, markera flera och ladda ner som zip
+VERSION = "0.21.1"   # höj vid varje ny funktion: 0.18.0 = Filer: visa bilder, filmer, musik och dokument direkt, markera flera och ladda ner som zip
 PORT = int(os.environ.get("XHU_SERVER_PORT", "8484"))
 TLS_PORT = int(os.environ.get("XHU_SERVER_TLS_PORT", "8443"))
 # Cloudflare Tunnel lämnar trafiken här (bara på 127.0.0.1). Den räknas aldrig som serverns egen skärm.
@@ -239,7 +239,12 @@ def _write_keys(path, lines):
         os.chmod(tmp, 0o644)
         os.replace(tmp, path)
     except OSError:
-        pass
+        return
+    # rätt SELinux-märkning, annars får sshd inte läsa nycklarna
+    if not DRY and shutil.which("restorecon"):
+        subprocess.run(["restorecon", "-F", os.path.dirname(path), path], capture_output=True, timeout=20)
+        if shutil.which("chcon"):
+            subprocess.run(["chcon", "-t", "ssh_home_t", os.path.dirname(path), path], capture_output=True, timeout=20)
 
 
 def write_sftp_keys():
