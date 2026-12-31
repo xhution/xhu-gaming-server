@@ -100,3 +100,6 @@ label.pick input{width:20px;height:20px;accent-color:var(--lime)}
 .qbtn span{font-size:13px;font-weight:700}
 .qbtn:hover{border-color:#b7ff2a}
 .qbtn[hidden]{display:none}
+
+.wifichip{display:inline-block;margin-top:6px;text-decoration:none}
+.wifichip.off{background:rgba(255,255,255,.06);color:#aaa}

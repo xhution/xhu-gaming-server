@@ -49,6 +49,12 @@ async function refresh() {
   $('name').textContent = s.name; $('ver').textContent = s.version;
   $('up').textContent = 'Igång ' + since(s.uptime);
   $('addr').textContent = (s.ips || []).map((ip) => `http://${ip}:8484`).join('  ·  ');
+  const w = s.wifi || {}, wb = $('wifichip');
+  if (wb) {
+    wb.hidden = !w.ok;
+    wb.textContent = w.connected ? `📶 ${w.connected}${w.signal != null ? ' · ' + w.signal + ' %' : ''}` : w.radio ? '📶 Inget wifi' : '📶 Wifi av';
+    wb.classList.toggle('off', !w.connected);
+  }
   $('cpu').textContent = s.cpu == null ? '–' : s.cpu + ' %'; setBar($('cpub'), s.cpu || 0);
   $('cpus').textContent = `${s.cores} trådar · belastning ${s.load.toFixed(2)}`;
   if (s.mem && s.mem.total) {

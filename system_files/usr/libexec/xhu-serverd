@@ -48,7 +48,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.20.0"   # höj vid varje ny funktion: 0.18.0 = Filer: visa bilder, filmer, musik och dokument direkt, markera flera och ladda ner som zip
+VERSION = "0.20.1"   # höj vid varje ny funktion: 0.18.0 = Filer: visa bilder, filmer, musik och dokument direkt, markera flera och ladda ner som zip
 PORT = int(os.environ.get("XHU_SERVER_PORT", "8484"))
 TLS_PORT = int(os.environ.get("XHU_SERVER_TLS_PORT", "8443"))
 # Cloudflare Tunnel lämnar trafiken här (bara på 127.0.0.1). Den räknas aldrig som serverns egen skärm.
@@ -1619,6 +1619,13 @@ def services_list(host):
         x = g["who"][0]
         out.append({"name": "🎮 Spelläge", "state": "på", "addr": f"{x['name']} spelar {x['game']}",
                     "hint": "Apparna går med låg prioritet och uppdateringar väntar tills spelet är slut"})
+    w = wifi_brief()
+    if w and w.get("ok"):
+        bars = "" if w.get("signal") is None else ("▂▄▆█" if w["signal"] > 70 else "▂▄▆" if w["signal"] > 45 else "▂▄" if w["signal"] > 20 else "▂")
+        out.append({"name": "Wi-Fi", "state": "på" if w.get("connected") else "av",
+                    "addr": (f"{w['connected']} {bars} {w['signal']} %" if w.get("connected") else ("Inte ansluten" if w.get("radio") else "Avstängt")),
+                    "hint": (w.get("ip") or "") + (" · kabeln används först" if w.get("wired") and w.get("connected") else "") if w.get("connected")
+                            else "Anslut i mobilen under Trådlöst nätverk"})
     out += [{"name": "Webbsida", "state": "på", "addr": f"http://{host}:8484", "hint": "Styr servern från mobilen"},
            {"name": "Filer (SFTP)", "state": "på" if unit_active("sshd.service") == "active" else "fel",
             "addr": f"sftp://xhudata@{host}/Filer", "hint": "Dolphin på speldatorn · Skicka till xhu Server"}]
@@ -1732,6 +1739,7 @@ def status():
         "remote": ts_status(),
         "tunnel": tunnel_status(),
         "screen": "text" if os.path.exists(os.path.join(STATE, "text-screen")) else "gui",
+        "wifi": wifi_brief(),
     }
 
 
@@ -1832,6 +1840,18 @@ def wifi_status():
         if len(f) >= 3 and f[1] in ("802-11-wireless", "wifi"):
             saved.append({"name": f[0], "active": f[2] in ("yes", "ja")})
     return {"ok": True, "radio": radio, "device": dev, "connected": conn, "signal": sig, "ip": ip, "saved": saved, "wired": wired}
+
+
+_wifi_cache = [0, None]
+def wifi_brief():
+    """Kort läge för skärmarna: ansluten till vad, signal och adress (frågas högst var 10:e sekund)."""
+    if now() - _wifi_cache[0] > 10 or _wifi_cache[1] is None:
+        try:
+            st = wifi_status()
+        except Exception:  # noqa: BLE001 – skärmen ska aldrig krascha på wifi
+            st = {"ok": False}
+        _wifi_cache[:] = [now(), {k: st.get(k) for k in ("ok", "radio", "connected", "signal", "ip", "wired")}]
+    return _wifi_cache[1]
 
 
 def wifi_scan():
