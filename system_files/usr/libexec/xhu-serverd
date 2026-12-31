@@ -48,7 +48,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.21.1"   # höj vid varje ny funktion: 0.18.0 = Filer: visa bilder, filmer, musik och dokument direkt, markera flera och ladda ner som zip
+VERSION = "0.21.2"   # höj vid varje ny funktion: 0.18.0 = Filer: visa bilder, filmer, musik och dokument direkt, markera flera och ladda ner som zip
 PORT = int(os.environ.get("XHU_SERVER_PORT", "8484"))
 TLS_PORT = int(os.environ.get("XHU_SERVER_TLS_PORT", "8443"))
 # Cloudflare Tunnel lämnar trafiken här (bara på 127.0.0.1). Den räknas aldrig som serverns egen skärm.
@@ -243,8 +243,22 @@ def _write_keys(path, lines):
     # rätt SELinux-märkning, annars får sshd inte läsa nycklarna
     if not DRY and shutil.which("restorecon"):
         subprocess.run(["restorecon", "-F", os.path.dirname(path), path], capture_output=True, timeout=20)
-        if shutil.which("chcon"):
-            subprocess.run(["chcon", "-t", "ssh_home_t", os.path.dirname(path), path], capture_output=True, timeout=20)
+
+
+def selinux_sftp():
+    """Ser till att SFTP får nå USB-diskar och Delat lager (SELinux-modul), om bygget inte redan lagt in den."""
+    if DRY or not shutil.which("semodule"):
+        return
+    cil = "/usr/share/xhu-server/selinux/xhu_sftp.cil"
+    try:
+        r = subprocess.run(["semodule", "-l"], capture_output=True, text=True, timeout=120)
+        if "xhu_sftp" in r.stdout.split() or not os.path.exists(cil):
+            return
+        r = subprocess.run(["semodule", "-i", cil], capture_output=True, text=True, timeout=600)
+        if r.returncode == 0:
+            add_event("info", "Filer når nu USB-diskarna", "SELinux-regeln för SFTP är installerad.", "")
+    except (OSError, subprocess.TimeoutExpired):
+        pass
 
 
 def write_sftp_keys():
@@ -4705,6 +4719,7 @@ def main():
     threading.Thread(target=code_loop, daemon=True).start()
     cpu_percent()
     write_sftp_keys()
+    threading.Thread(target=selinux_sftp, daemon=True).start()
     if ensure_tls():
         ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         ctx.minimum_version = ssl.TLSVersion.TLSv1_2

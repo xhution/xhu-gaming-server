@@ -1,0 +1,10 @@
+; xhu gaming server: Filer (SFTP) ska nå USB-diskar (NTFS/exFAT = dosfs_t) och Delat lager (mergerfs = fusefs_t).
+; Sedan Fedora 44 körs SFTP i sshd_session_t, som annars inte får läsa sådana diskar.
+(allow sshd_session_t dosfs_t (dir (getattr search open read write add_name remove_name create rmdir rename setattr reparent ioctl lock)))
+(allow sshd_session_t dosfs_t (file (getattr open read write append create unlink rename setattr ioctl lock map)))
+(allow sshd_session_t dosfs_t (lnk_file (getattr read)))
+(allow sshd_session_t dosfs_t (filesystem (getattr)))
+(allow sshd_session_t fusefs_t (dir (getattr search open read write add_name remove_name create rmdir rename setattr reparent ioctl lock)))
+(allow sshd_session_t fusefs_t (file (getattr open read write append create unlink rename setattr ioctl lock map)))
+(allow sshd_session_t fusefs_t (lnk_file (getattr read)))
+(allow sshd_session_t fusefs_t (filesystem (getattr)))

@@ -19,6 +19,9 @@ dnf5 install -y policycoreutils-python-utils || true
 semanage fcontext -a -t ssh_home_t '/var/lib/xhu-sftp(/.*)?' 2>/dev/null || semanage fcontext -m -t ssh_home_t '/var/lib/xhu-sftp(/.*)?' || true
 semanage fcontext -a -t ssh_home_t '/var/lib/xhu-ssh(/.*)?' 2>/dev/null || semanage fcontext -m -t ssh_home_t '/var/lib/xhu-ssh(/.*)?' || true
 
+# SFTP (sshd_session_t) får läsa och skriva USB-diskar och Delat lager
+semodule -i /usr/share/xhu-server/selinux/xhu_sftp.cil || echo "VARNING: SELinux-modulen för SFTP gick inte att installera"
+
 # Windows-delning (SMB): Samba + wsdd så att servern syns under Nätverk i Utforskaren. Av tills den slås på i appen.
 dnf5 install -y samba samba-common-tools wsdd || dnf5 install -y samba samba-common-tools
 systemctl disable smb.service nmb.service wsdd.service 2>/dev/null || true
