@@ -5,45 +5,88 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#0a0a0a">
 <meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="xhu Filer">
+<link rel="manifest" href="filer.webmanifest">
+<link rel="apple-touch-icon" href="logo.png">
 <link rel="icon" href="logo.png">
 <link rel="stylesheet" href="style.css">
 <link rel="stylesheet" href="sub.css">
-<title>Filer – xhu gaming server</title>
+<link rel="stylesheet" href="fx.css">
+<title>xhu gaming server Filer</title>
 </head>
-<body class="sub">
-<header><a class="back" href="/">‹</a><img class="logo" src="logo.png" alt=""><div><div class="wordmark sm">XHU GAMING <b>SERVER</b></div><h1>Filer</h1></div>
-<span class="st" id="space"></span></header>
-<main>
-  <div id="msg" class="msg" hidden></div>
-  <div class="card">
-    <div class="fsearch">
-      <input type="search" id="fq" placeholder="Sök bland alla delade filer …" autocomplete="off" enterkeyhint="search">
-      <select id="ft" aria-label="Typ">
-        <option value="all">Allt</option><option value="dir">Mappar</option><option value="video">Filmer</option>
-        <option value="image">Bilder</option><option value="audio">Musik</option><option value="program">Program</option>
-        <option value="archive">Packade</option><option value="doc">Dokument</option><option value="other">Övrigt</option>
-      </select>
-    </div>
-    <div class="crumbs" id="crumbs"></div>
-    <div class="ctrl">
-      <button class="lime" id="upb">Ladda upp</button><button id="mk">Ny mapp</button><button id="re">Uppdatera</button><button id="selb">Markera</button>
-      <input type="file" id="upf" multiple hidden>
-    </div>
-    <div id="ups"></div>
-    <div id="list"></div>
+<body class="sub fx">
+<header>
+  <a class="back" href="/" id="home" title="Serverappen">‹</a><img class="logo" src="logo.png" alt="">
+  <div><div class="wordmark sm">XHU GAMING <b>SERVER</b></div><h1>Filer</h1></div>
+  <span class="st" id="space"></span>
+</header>
+
+<div class="fxbar">
+  <div class="nav">
+    <button id="bk" title="Bakåt (Alt+←)" aria-label="Bakåt">‹</button><button id="fw" title="Framåt (Alt+→)" aria-label="Framåt">›</button>
+    <button id="upd" title="Upp en nivå (Backspace)" aria-label="Upp">↑</button><button id="re" title="Uppdatera (F5)" aria-label="Uppdatera">⟳</button>
   </div>
-  <div id="selbar" class="selbar" hidden>
-    <span id="selcount">0 markerade</span>
-    <button class="lime" id="selzip">Zip</button><button id="selall">Alla</button><button class="danger" id="seldel">Radera</button><button id="selx">Klar</button>
+  <div class="path" id="crumbs" title="Klicka för att skriva en sökväg"></div>
+  <input id="pathin" class="pathin" hidden spellcheck="false" autocomplete="off">
+  <div class="fsearch">
+    <input type="search" id="fq" placeholder="Sök i alla delade filer (Ctrl+F)" autocomplete="off" enterkeyhint="search">
+    <select id="ft" aria-label="Typ">
+      <option value="all">Allt</option><option value="dir">Mappar</option><option value="video">Filmer</option>
+      <option value="image">Bilder</option><option value="audio">Musik</option><option value="program">Program</option>
+      <option value="archive">Packade</option><option value="doc">Dokument</option><option value="other">Övrigt</option>
+    </select>
   </div>
-  <div id="viewer" class="viewer" hidden>
-    <div class="vtop"><button id="vx" aria-label="Stäng">✕</button><span id="vname"></span><button id="vshare">Dela</button><button class="lime" id="vdl">Ladda ner</button></div>
-    <div class="vbody" id="vbody"></div>
-    <button class="vnav vprev" id="vprev" aria-label="Föregående">‹</button><button class="vnav vnext" id="vnext" aria-label="Nästa">›</button>
-    <div class="vcount" id="vcount"></div>
-  </div>
-  <p class="muted">Samma filer som du når med SFTP: Media, Klipp, Backup, USB-diskarna och Delat lager. Uppladdade filer skriver aldrig över något – finns namnet redan får den nya filen (2) i slutet.</p>
-</main>
+</div>
+
+<div class="fxtools">
+  <button class="lime" id="upb">⬆ Ladda upp</button>
+  <button id="upfolder" class="wide-only">⬆ Mapp</button>
+  <button id="mk">＋ Ny mapp</button>
+  <button id="paste" hidden>📋 Klistra in</button>
+  <button id="selb">☑ Markera</button>
+  <span class="grow"></span>
+  <select id="sort" aria-label="Sortera">
+    <option value="name">Namn</option><option value="mtime">Ändrad</option><option value="size">Storlek</option><option value="type">Typ</option>
+  </select>
+  <button id="dir" title="Stigande/fallande" aria-label="Ordning">↓</button>
+  <button id="view" title="Lista eller rutnät">▦</button>
+  <input type="file" id="upf" multiple hidden>
+  <input type="file" id="updir" webkitdirectory multiple hidden>
+</div>
+
+<div class="fxmain">
+  <nav class="side" id="side"></nav>
+  <section class="pane" id="pane">
+    <div id="msg" class="msg" hidden></div>
+    <div class="cols" id="cols"><span data-s="name">Namn</span><span data-s="mtime">Ändrad</span><span data-s="type">Typ</span><span data-s="size">Storlek</span></div>
+    <div id="list" class="list" tabindex="0"></div>
+    <div class="drop" id="drop" hidden>Släpp här för att ladda upp till <b id="dropto"></b></div>
+  </section>
+</div>
+
+<footer class="fxstatus"><span id="status"></span><span id="selstatus"></span></footer>
+
+<div id="jobs" class="jobs"></div>
+
+<div id="selbar" class="selbar" hidden>
+  <span id="selcount">0 markerade</span>
+  <button id="selcopy">Kopiera</button><button id="selcut">Klipp ut</button><button class="lime" id="selzip">Zip</button>
+  <button id="selmore">Mer …</button><button id="selall">Alla</button><button class="danger" id="seldel">Radera</button><button id="selx">Klar</button>
+</div>
+
+<div id="menu" class="cmenu" hidden></div>
+
+<div id="viewer" class="viewer" hidden>
+  <div class="vtop"><button id="vx" aria-label="Stäng">✕</button><span id="vname"></span><button id="vshare">Dela</button><button class="lime" id="vdl">Ladda ner</button></div>
+  <div class="vbody" id="vbody"></div>
+  <button class="vnav vprev" id="vprev" aria-label="Föregående">‹</button><button class="vnav vnext" id="vnext" aria-label="Nästa">›</button>
+  <div class="vcount" id="vcount"></div>
+</div>
+
+<div id="dlg" class="dlg" hidden><div class="dbox"><h3 id="dt"></h3><div id="db"></div><div class="dbtns" id="dbtns"></div></div></div>
+
 <script src="files.js"></script>
 </body>
 </html>

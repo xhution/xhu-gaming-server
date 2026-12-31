@@ -48,7 +48,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.21.2"   # höj vid varje ny funktion: 0.18.0 = Filer: visa bilder, filmer, musik och dokument direkt, markera flera och ladda ner som zip
+VERSION = "0.22.0"   # höj vid varje ny funktion: 0.18.0 = Filer: visa bilder, filmer, musik och dokument direkt, markera flera och ladda ner som zip
 PORT = int(os.environ.get("XHU_SERVER_PORT", "8484"))
 TLS_PORT = int(os.environ.get("XHU_SERVER_TLS_PORT", "8443"))
 # Cloudflare Tunnel lämnar trafiken här (bara på 127.0.0.1). Den räknas aldrig som serverns egen skärm.
@@ -2006,13 +2006,14 @@ class H(BaseHTTPRequestHandler):
                 "Inter-Black.otf": "Inter-Black.otf", "manifest.json": "manifest.json",
                 "kiosk": "kiosk.html", "kiosk.js": "kiosk.js", "kiosk.css": "kiosk.css",
                 "terminal": "terminal.html", "terminal.js": "terminal.js", "filer": "files.html", "files.js": "files.js",
-                "sub.css": "sub.css", "vendor/xterm.js": "vendor/xterm.js", "vendor/xterm.css": "vendor/xterm.css",
+                "sub.css": "sub.css", "fx.css": "fx.css", "filer.webmanifest": "filer.webmanifest", "vendor/xterm.js": "vendor/xterm.js", "vendor/xterm.css": "vendor/xterm.css",
                 "vendor/addon-fit.js": "vendor/addon-fit.js"}
         name = safe.get(rel)
         if not name:
             return self.send(404, {"error": "finns inte"})
         types = {"html": "text/html; charset=utf-8", "js": "text/javascript; charset=utf-8", "css": "text/css; charset=utf-8",
-                 "png": "image/png", "otf": "font/otf", "json": "application/manifest+json"}
+                 "png": "image/png", "otf": "font/otf", "json": "application/manifest+json",
+                 "webmanifest": "application/manifest+json"}
         try:
             data = open(os.path.join(WEB, name), "rb").read()
         except OSError:
@@ -2277,6 +2278,8 @@ class H(BaseHTTPRequestHandler):
             if not ssh_conf()["sftp"] and d["id"] != "local":
                 return self.send(403, {"error": "Filer (SFTP) är avstängt – slå på det under SSH och SFTP."})
             return self.send(200, files_search(q.get("q", ""), q.get("type", "all")))
+        if path == "/api/files/jobs":
+            return self.send(200, {"jobs": [files_job_view(j) for j in list(fjobs.values())]})
         if path == "/api/files/list":
             if not ssh_conf()["sftp"] and d["id"] != "local":
                 return self.send(403, {"error": "Filer (SFTP) är avstängt – slå på det under SSH och SFTP."})
@@ -2344,14 +2347,49 @@ class H(BaseHTTPRequestHandler):
             nm = (os.path.basename(full[0]) if len(full) == 1 else "xhu-filer") + ".zip"
             dl_tickets[tk] = {"paths": full, "until": time.time() + 120, "kind": "zip", "name": nm}
             return self.send(200, {"url": f"/api/files/zip/{tk}/{urllib.parse.quote(nm)}"})
+        if path == "/api/files/tickets":          # visningslänkar för många bilder på en gång (rutnätet)
+            out = {}
+            for r_ in (data.get("paths") or [])[:300]:
+                p = files_path(r_)
+                if p and os.path.isfile(p):
+                    tk = secrets.token_urlsafe(18)
+                    dl_tickets[tk] = {"path": p, "until": time.time() + 1800, "kind": "view"}
+                    out[r_] = f"/api/files/v/{tk}/{urllib.parse.quote(os.path.basename(p))}"
+            return self.send(200, {"urls": out})
+        if path == "/api/files/transfer":
+            try:
+                op, src, dest = files_transfer_check(data)
+            except (OSError, ValueError, PermissionError) as e:
+                return self.send(400, {"error": str(e)})
+            if op not in ("copy", "move"):
+                return self.send(400, {"error": "okänd åtgärd"})
+            with fjobs_lock:
+                for k_ in [k for k, v in fjobs.items() if v.get("ended") and now() - v["ended"] > 600]:
+                    fjobs.pop(k_, None)
+                if sum(1 for v in fjobs.values() if v["state"] == "pågår") >= 3:
+                    return self.send(429, {"error": "Tre kopieringar pågår redan – vänta tills någon är klar."})
+                jid = secrets.token_hex(6)
+                job = {"id": jid, "op": op, "src": src, "dest": dest, "state": "pågår", "total": 0, "done": 0, "items": 0,
+                       "count": len(src), "current": "", "who": d["name"]}
+                fjobs[jid] = job
+            threading.Thread(target=files_transfer, args=(job,), daemon=True).start()
+            return self.send(200, files_job_view(job))
+        if path == "/api/files/jobcancel":
+            j = fjobs.get(str(data.get("id")))
+            if j:
+                j["cancel"] = True
+            return self.send(200, {"ok": True})
         if path == "/api/files/op":
             try:
                 res = files_op(data)
             except (OSError, ValueError, PermissionError) as e:
                 msg = e.strerror if isinstance(e, OSError) and e.strerror and not str(e).startswith(("Disken", "Det", "Mappen")) else str(e)
                 return self.send(400, {"error": msg})
-            add_event("files", f"{d['name']}: {({'mkdir': 'ny mapp', 'rename': 'bytte namn', 'delete': 'raderade'}).get(data.get('op'), '')}",
-                      str(data.get("path", ""))[:120])
+            if data.get("op") == "info":
+                return self.send(200, res)
+            if data.get("op") in ("mkdir", "rename", "delete"):
+                add_event("files", f"{d['name']}: {({'mkdir': 'ny mapp', 'rename': 'bytte namn', 'delete': 'raderade'}).get(data.get('op'), '')}",
+                          str(data.get("path", ""))[:120])
             return self.send(200, {"ok": True, "path": res})
         return self.send(404, {"error": "finns inte"})
 
@@ -4667,13 +4705,30 @@ def files_op(data):
     p = files_path(data.get("path"))
     if not p:
         raise PermissionError("Utanför Filer.")
-    if p == os.path.normpath(FILER):
+    if op == "info":
+        if not os.path.exists(p):
+            raise FileNotFoundError("Finns inte.")
+        size, count = tree_size(p)
+        st = os.stat(p)
+        return {"size": size, "count": count, "mtime": int(st.st_mtime), "dir": os.path.isdir(p), "disk": os.path.ismount(p)}
+    if p == os.path.normpath(FILER) and op != "mkdirp":
         raise PermissionError("Filer själv kan inte ändras.")
-    if mount_ro_path(os.path.dirname(p) if op != "mkdir" else p):
+    if mount_ro_path(os.path.dirname(p) if op not in ("mkdir", "mkdirp") else p):
         raise PermissionError("Disken är skrivskyddad.")
     name = str(data.get("name") or "").strip()
     if op in ("mkdir", "rename") and (not name or "/" in name or name in (".", "..") or len(name) > 200):
         raise ValueError("Ogiltigt namn.")
+    if op == "mkdirp":          # mappar i en uppladdad mapp, t.ex. "Semester/Dag 1"
+        sub = [x for x in str(data.get("sub") or "").replace("\\", "/").split("/") if x]
+        if not sub or any(x in (".", "..") or x.startswith(".") or len(x) > 200 for x in sub) or len(sub) > 30:
+            raise ValueError("Ogiltig mapp.")
+        q = p
+        for x in sub:
+            q = os.path.join(q, x)
+            if not os.path.isdir(q):
+                os.mkdir(q)
+                files_owner(q)
+        return files_rel(q)
     if op == "mkdir":
         q = os.path.join(p, name)
         os.mkdir(q)
@@ -4699,6 +4754,139 @@ def files_op(data):
             os.remove(p)
         return files_rel(os.path.dirname(p))
     raise ValueError("Okänd åtgärd.")
+
+
+# ---------- kopiera och flytta (utforskaren) ----------
+# Körs i bakgrunden med förlopp, så att stora filmer kan flyttas mellan USB-diskar utan att sidan väntar.
+fjobs = {}
+fjobs_lock = threading.Lock()
+
+
+def free_name(folder, name):
+    dest = os.path.join(folder, name)
+    if not os.path.exists(dest):
+        return dest
+    base, ext = os.path.splitext(name) if not os.path.isdir(dest) else (name, "")
+    i = 2
+    while True:
+        cand = os.path.join(folder, f"{base} ({i}){ext}")
+        if not os.path.exists(cand):
+            return cand
+        i += 1
+
+
+def tree_size(p, limit=2000000):
+    total, count = 0, 0
+    if os.path.isfile(p):
+        return os.path.getsize(p), 1
+    for root_, dirs, files in os.walk(p):
+        for f in files:
+            try:
+                total += os.lstat(os.path.join(root_, f)).st_size
+            except OSError:
+                pass
+            count += 1
+            if count >= limit:
+                return total, count
+    return total, count
+
+
+def files_transfer_check(data):
+    op = data.get("op")
+    dest = files_path(data.get("dest"))
+    if not dest or not os.path.isdir(dest):
+        raise FileNotFoundError("Målmappen finns inte.")
+    if dest == os.path.normpath(FILER) or dest == os.path.normpath(USB_ROOT):
+        raise PermissionError("Välj en mapp inuti, inte själva Filer eller USB.")
+    if mount_ro_path(dest):
+        raise PermissionError("Målet är skrivskyddat.")
+    paths = data.get("paths") or []
+    if not isinstance(paths, list) or not paths or len(paths) > 2000:
+        raise ValueError("Markera 1–2000 filer eller mappar.")
+    src = []
+    for r_ in paths:
+        p = files_path(r_)
+        if not p or not os.path.exists(p):
+            raise FileNotFoundError(f"Finns inte: {r_}")
+        par = os.path.normpath(os.path.dirname(p))
+        if op == "move" and (par in (os.path.normpath(FILER), os.path.normpath(USB_ROOT)) or os.path.ismount(p)):
+            raise PermissionError(f"{os.path.basename(p)} kan inte flyttas (en huvudmapp eller en disk).")
+        if op == "move" and mount_ro_path(par):
+            raise PermissionError(f"{os.path.basename(p)} ligger på en skrivskyddad disk.")
+        if os.path.isdir(p) and (dest == p or dest.startswith(p.rstrip("/") + "/")):
+            raise ValueError(f"{os.path.basename(p)} kan inte läggas i sig själv.")
+        src.append(p)
+    return op, src, dest
+
+
+def files_transfer(job):
+    op, src, dest = job["op"], job["src"], job["dest"]
+    try:
+        job["total"] = sum(tree_size(p)[0] for p in src)
+        try:
+            if op == "copy" or any(os.stat(p).st_dev != os.stat(dest).st_dev for p in src):
+                if shutil.disk_usage(dest).free < job["total"] + 256 * 2**20:
+                    raise OSError("Det finns inte plats på målet.")
+        except FileNotFoundError:
+            pass
+
+        def copy_file(a, b):
+            job["current"] = os.path.basename(a)
+            with open(a, "rb") as fa, open(b + ".xhu-part", "wb") as fb:
+                while True:
+                    if job.get("cancel"):
+                        raise InterruptedError("avbrutet")
+                    buf = fa.read(4 * 1024 * 1024)
+                    if not buf:
+                        break
+                    fb.write(buf)
+                    job["done"] += len(buf)
+            os.replace(b + ".xhu-part", b)
+            try:
+                shutil.copystat(a, b)
+            except OSError:
+                pass
+            files_owner(b)
+
+        def copy_any(a, b):
+            if os.path.isdir(a) and not os.path.islink(a):
+                os.makedirs(b, exist_ok=True)
+                files_owner(b)
+                with os.scandir(a) as it:
+                    for e in it:
+                        copy_any(e.path, os.path.join(b, e.name))
+            else:
+                copy_file(a, b)
+
+        for p in src:
+            target = free_name(dest, os.path.basename(p))
+            if op == "move":
+                try:
+                    if os.stat(p).st_dev == os.stat(dest).st_dev:
+                        job["current"] = os.path.basename(p)
+                        os.rename(p, target)
+                        job["done"] += tree_size(target)[0]
+                        job["items"] += 1
+                        continue
+                except OSError:
+                    pass
+            copy_any(p, target)
+            if op == "move":
+                shutil.rmtree(p) if os.path.isdir(p) and not os.path.islink(p) else os.remove(p)
+            job["items"] += 1
+        job["state"] = "klar"
+        fidx["dirty"] = True
+    except InterruptedError:
+        job["state"], job["error"] = "avbruten", "Avbrutet."
+    except OSError as e:
+        job["state"], job["error"] = "fel", (e.strerror or str(e))
+    job["ended"] = now()
+    add_event("files", f"{job['who']}: {'kopierade' if op == 'copy' else 'flyttade'} {job['items']} st",
+              files_rel(dest) + ("" if job["state"] == "klar" else " – " + job["state"]))
+
+
+def files_job_view(j):
+    return {k: j.get(k) for k in ("id", "op", "state", "total", "done", "items", "count", "current", "error")} | {"dest": files_rel(j["dest"])}
 
 
 def main():
