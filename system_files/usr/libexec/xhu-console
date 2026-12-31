@@ -22,6 +22,14 @@ Y = "\033[38;2;255;214;102m"
 RED = "\033[38;2;255;107;107m"
 R = "\033[0m"
 B = "\033[1m"
+# Linux-konsolen kan bara 16 färger och gör om 24-bitarsfärger själv (lime blir gult, grått blir vitt).
+# Där skriver vi i stället om konsolens egen palett och använder de 16 färgerna.
+VT = os.environ.get("XHU_CONSOLE_VT", "1" if os.environ.get("XHU_TTY") else "0") == "1"
+PALETTE = {"A": "BFFF00", "F": "F2F2F2", "8": "8C8C8C", "2": "3A3A3A", "B": "FFD666", "9": "FF6B6B", "C": "7FD4FF", "0": "070707"}
+TRUE_L = L
+if VT:
+    L, W, G, D, Y, RED = "\033[92m", "\033[97m", "\033[90m", "\033[32m", "\033[93m", "\033[91m"
+BLUE = "\033[94m" if VT else "\033[38;2;127;212;255m"
 RUN = os.environ.get("XHU_SERVER_RUN", "/run/xhu-server")
 STATE = os.environ.get("XHU_SERVER_STATE", "/var/lib/xhu-server")
 TTY = os.environ.get("XHU_TTY", "tty1")
@@ -74,6 +82,8 @@ def load_art():
 
 
 ART = load_art()
+if ART and VT:
+    ART = {k: [x.replace(TRUE_L, L) for x in v] for k, v in ART.items()}
 
 
 def kiosk():
@@ -145,170 +155,203 @@ def head(t):
 
 # ---------- delarna ----------
 
-def part_brand(s, width):
-    """Loggan och XHU GAMING SERVER – stor om det får plats, annars den lilla."""
-    rows = []
-    if ART and width >= 46 + 2 + max(vlen(x) for x in ART["word_a"]):
-        emb, wa, wb = ART["emblem"], ART["word_a"], ART["word_b"]
-        right = [""] + wa + [""] + wb + [""]
-        info = []
-        ips = s.get("ips") or []
-        if ips:
-            info.append(f"{G}Webbsida{R}  {W}{B}http://{ips[0]}:8484{R}  {G}eller http://{s.get('hostname', 'xhu-server')}.local:8484{R}")
-        else:
-            info.append(f"{G}Nätverk{R}   {Y}Inte ansluten – koppla in nätverkskabeln{R}")
-        info.append(f"{G}Namn{R}      {W}{s.get('name', '')}{R}")
-        right += info
-        for i in range(max(len(emb), len(right))):
-            a = emb[i] if i < len(emb) else ""
-            b = right[i] if i < len(right) else ""
-            rows.append(pad(a, 46) + b)
-        return rows
-    # liten variant
-    for i, line in enumerate(SMALL_LOGO):
-        extra = ""
-        if i == 2:
-            extra = f"   {W}{B}GAMING {L}SERVER{R}"
-        elif i == 3:
-            extra = f"   {G}{s.get('name', '')}{R}"
-        rows.append(f"{L}{B}{line}{R}{extra}")
+def rate(n):
+    n = float(n or 0) * 8
+    for u in ("bit/s", "kbit/s", "Mbit/s", "Gbit/s"):
+        if n < 1000 or u == "Gbit/s":
+            return f"{n:.1f} {u}" if n < 10 and u != "bit/s" else f"{n:.0f} {u}"
+        n /= 1000
+
+
+def box(title, lines, w, h=None):
+    """En ruta med rubrik i ramen: ┌─ TITEL ──┐ … └──┘"""
+    iw = w - 4
+    t = f" {title} "
+    top = f"{D}┌─{R}{L}{B}{t}{R}{D}" + "─" * max(0, w - 3 - vlen(t)) + f"┐{R}"
+    body = [f"{D}│{R} " + pad(x, iw) + f" {D}│{R}" for x in lines]
+    if h is not None:
+        body = body[:h - 2]
+        body += [f"{D}│{R}" + " " * (w - 2) + f"{D}│{R}"] * (h - 2 - len(body))
+    return [top] + body + [f"{D}└" + "─" * (w - 2) + f"┘{R}"]
+
+
+def hjoin(parts, gap=2):
+    h = max(len(x[0]) for x in parts)
+    out = []
+    for i in range(h):
+        row = ""
+        for lines, w in parts:
+            row += pad(lines[i] if i < len(lines) else "", w) + " " * gap
+        out.append(row.rstrip())
+    return out
+
+
+def part_header(s, w, rows):
+    """Loggan stor till vänster, XHU GAMING SERVER, adress och parningskod till höger."""
+    key = "emblem_l" if rows >= 66 and w >= 200 else "emblem_m" if rows >= 50 and w >= 150 else "emblem_s" if rows >= 40 else ""
+    emb = (ART or {}).get(key) or [] if key else [f"{L}{B}{x}{R}" for x in SMALL_LOGO]
+    ew = max((vlen(x) for x in emb), default=0)
+    right = []
+    room = w - ew - 4
+    if ART and room >= max(vlen(x) for x in ART["word_a"]):
+        right += [L + B + x + R if not x.startswith("\033") else x for x in ART["word_a"]] + [""] + ART["word_b"]
+    else:
+        right += [f"{W}{B}X H U   G A M I N G   {L}S E R V E R{R}"]
+    right += ["", f"{G}{s.get('name', '')}{R}", ""]
     ips = s.get("ips") or []
-    rows.append("")
-    rows.append(f"{G}Webbsida{R}  {W}{B}http://{ips[0]}:8484{R}" if ips else f"{G}Nätverk{R}  {Y}Inte ansluten{R}")
-    return rows
-
-
-def part_code(s):
+    right.append(f"{G}WEBBSIDA  {R}{W}{B}http://{ips[0]}:8484{R}   {G}eller http://{s.get('hostname', 'xhu-server')}.local:8484{R}"
+                 if ips else f"{G}NÄTVERK   {R}{Y}Inte ansluten – koppla in nätverkskabeln{R}")
     c = s.get("code")
-    if not c:
-        return []
-    left = int(s.get("code_left") or 0)
-    big = f"{L}{B}{' '.join(c[:3])}   {' '.join(c[3:])}{R}"
-    return [head("PARNINGSKOD"),
-            f"{big}   {G}ny om {left // 60}:{left % 60:02d}{R}",
-            f"{G}Skriv koden i xhu Portal → xhu Server på speldatorn, eller på webbsidan i mobilen.{R}"]
+    if c:
+        left = int(s.get("code_left") or 0)
+        right.append("")
+        right.append(f"{G}PARNINGSKOD{R}   {L}{B}{' '.join(c[:3])}  {' '.join(c[3:])}{R}   {G}ny om {left // 60}:{left % 60:02d} · skriv den i xhu Portal → xhu Server{R}")
+    # loggan och texten centreras mot varandra på höjden
+    top = max(0, (len(emb) - len(right)) // 2)
+    right = [""] * top + right
+    out = []
+    for i in range(max(len(emb), len(right))):
+        a = emb[i] if i < len(emb) else ""
+        b = right[i] if i < len(right) else ""
+        out.append(pad(a, ew) + "    " + b)
+    return out
 
 
-def part_status(s, w):
-    out = [head("STATUS")]
-    bw = max(10, min(30, w - 34))
+def p_status(s, w):
+    bw = max(8, w - 30)
+    out = []
 
-    def line(name, val, p=None, sub="", hot=90):
-        b_ = bar(p, bw, hot) if p is not None else " " * bw
-        out.append(f"{G}{name:<11}{R}{W}{B}{val:>9}{R}  {b_}  {G}{sub}{R}")
+    def line(name, val, p=None, hot=90):
+        b_ = bar(p, bw, hot) if p is not None else ""
+        out.append(f"{G}{name:<10}{R}{W}{B}{val:>9}{R}  {b_}")
     if s.get("cpu") is not None:
-        line("Processor", f"{round(s['cpu'])} %", s["cpu"], f"{s.get('cores', '?')} trådar · {float(s.get('load') or 0):.2f}")
-    elif s.get("load") is not None:
-        line("Belastning", f"{s['load']:.2f}")
+        line("Processor", f"{round(s['cpu'])} %", s["cpu"])
     if s.get("temp") is not None:
-        line("Temperatur", f"{round(s['temp'])} °C", s["temp"], "varm – rensa fläktarna" if s["temp"] >= 85 else "processorn", 85)
+        line("Temp", f"{round(s['temp'])} °C", s["temp"], 85)
     m = s.get("mem") or {}
     if m.get("total"):
-        p = 100 * m["used"] / m["total"]
-        line("Minne", f"{round(p)} %", p, f"{human(m['used'])} av {human(m['total'])}")
-    for d in (s.get("disks") or [])[:2]:
-        if d.get("total"):
-            line("Disk" if d is s["disks"][0] else "", human(d["free"]), 100 * d["used"] / d["total"], f"ledigt av {human(d['total'])}")
+        line("Minne", f"{round(100 * m['used'] / m['total'])} %", 100 * m["used"] / m["total"])
     g = s.get("gpu")
     if g:
-        line("Grafikkort", f"{g.get('util', 0)} %", g.get("util", 0), f"{g.get('name', '')} · {g.get('temp', '?')} °C")
+        line("Grafik", f"{g.get('util', 0)} %", g.get("util", 0))
+    h = s.get("hist") or {}
+    if h.get("rx"):
+        out.append(f"{G}{'Nätverk':<10}{R}{L}↓{R} {W}{B}{rate(h['rx'][-1])}{R}   {L}↑{R} {W}{B}{rate(h['tx'][-1])}{R}")
     if s.get("uptime") is not None:
         bt = s.get("battery")
-        st = {"Charging": "laddar", "Full": "fullt", "Discharging": "går på batteri"}.get((bt or {}).get("status"), (bt or {}).get("status", ""))
-        line("Igång", up_text(s["uptime"]), None, f"batteri {bt['percent']} % · {st}" if bt else "")
+        st = {"Charging": "laddar", "Full": "fullt", "Discharging": "på batteri"}.get((bt or {}).get("status"), "nätström")
+        out.append(f"{G}{'Igång':<10}{R}{W}{B}{up_text(s['uptime'])}{R}" + (f"   {G}batteri {bt['percent']} % · {st}{R}" if bt else ""))
     return out
 
 
-def part_services(s, w):
+def p_services(s, w):
     sv = s.get("services")
-    out = [head("TJÄNSTER OCH ADRESSER")]
     if sv is None:
-        out.append(f"{Y}Serverprogrammet svarar inte just nu – försöker igen …{R}")
-        return out
-    sv = [x for x in sv if x.get("name") != "Webbsida"]
+        return [f"{Y}Serverprogrammet svarar inte – försöker igen …{R}"]
+    sv = [x for x in sv if x.get("name") != "Webbsida" and not x.get("name", "").startswith("USB:")]
     if not sv:
-        out.append(f"{G}Inga appar än – installera i xhu Server → Appar.{R}")
-    nw = 26
+        return [f"{G}Inga appar än – installera i xhu Server → Appar.{R}"]
+    out = []
+    nw = min(22, max(12, w // 3))
     for x in sv:
         st = x.get("state", "")
-        col = L if st == "på" else Y if st in ("startar", "pågår") else RED if st == "fel" else G
-        name = x.get("name", "")
-        out.append(f"{col}●{R} {W}{B}{pad(name, nw)}{R}{G}{st:>8}{R}  " + ((L if st == "på" else G) + (x.get("addr") or "–") + R))
-        if x.get("hint"):
-            out.append(f"  {G}{cut(x['hint'], w - 4)}{R}")
+        col = L if st == "på" else Y if st in ("startar", "pågår") else RED if st == "fel" else D
+        name = re.sub(r"\s*\(.*\)$", "", x.get("name", ""))
+        out.append(f"{col}●{R} {(W + B) if st != 'av' else G}{pad(name, nw)}{R} " + ((L if st == "på" else G) + (x.get("addr") or st) + R))
     return out
 
 
-def part_devices(s, w, n=6):
-    devs = s.get("devices") or []
-    out = [head("ENHETER")]
+def p_devices(s, w):
+    devs = [x for x in (s.get("devices") or []) if time.time() - x.get("seen", 0) < 120]
     if not devs:
-        out.append(f"{G}Inga parade enheter än.{R}")
-    for x in devs[:n]:
-        on = time.time() - x.get("seen", 0) < 40
-        right = ("spelar " + x["game"]) if on and x.get("gaming") and x.get("game") else "ansluten" if on else "senast " + ago(x.get("seen"))
-        out.append(f"{L + '●' if on else G + '○'}{R} {W}{pad(x.get('name', '?'), 24)}{R}{G}{right}{R}")
+        return [f"{G}Inga enheter anslutna just nu.{R}"]
+    return [f"{L}●{R} {W}{B}{x.get('name', '?')}{R}" + (f"  {G}spelar {x['game']}{R}" if x.get("gaming") and x.get("game") else "") for x in devs]
+
+
+def p_cs2(s, w):
+    c = s.get("cs2")
+    if not c:
+        return [f"{G}CS2-servern är inte igång.{R}"]
+    humans = max(0, c.get("players", 0) - (c.get("bots") or 0))
+    out = [f"{W}{B}{c.get('map', '')}{R}   {G}{humans} spelare" + (f" · {c['bots']} bottar" if c.get("bots") else "") + f" · {c.get('players')}/{c.get('max')}{R}"]
+    for i, p_ in enumerate(c.get("top") or []):
+        out.append(f"{G}{i + 1}.{R} {pad(p_['name'], max(8, w - 12))} {L}{B}{p_['score']:>4}{R}")
+    if not c.get("top"):
+        out.append(f"{G}Ingen på servern just nu.{R}")
     return out
 
 
-def part_events(s, w, n=6):
-    ev = list(reversed(s.get("events") or []))[:n]
-    out = [head("SENASTE")]
-    if not ev:
-        out.append(f"{G}Inget nytt.{R}")
-    for e in ev:
-        col = Y if e.get("kind") == "warn" else W
-        body = f"  {G}{e['body']}{R}" if e.get("body") else ""
-        out.append(f"{G}{ago(e.get('time')):>6}{R}  {col}{B}{e.get('title', '')}{R}{body}")
-    return out
+def p_disks(s, w):
+    out = []
+    for d in s.get("dlist") or (s.get("disks") or [])[:1]:
+        size = d.get("size") or d.get("total") or 0
+        used = d.get("used") or 0
+        if not size:
+            continue
+        p = 100 * used / size
+        nm = d.get("name") or "System"
+        fr = human(max(0, size - used))
+        bw = max(6, w - 34)
+        out.append(f"{W}{pad(nm, 16)}{R} {bar(p, bw, 95)} {G}{fr:>9} ledigt{R}")
+    return out or [f"{G}Inga diskar.{R}"]
+
+
+def p_streams(s, w):
+    st = s.get("streams") or []
+    if not st:
+        return [f"{G}Inget skickas just nu.{R}"]
+    col = {"Windows": BLUE, "SFTP": Y}
+    return [f"{col.get(x['kind'], L)}{B}{x['kind'].upper():<8}{R} {pad(x['name'], max(8, w - 18))}{G}{(str(x['pct']) + ' %') if x.get('pct') is not None else '':>5}{R}" for x in st]
 
 
 def part_keys():
     keys = [] if TTY == "tty1" else [f"{L}Alt+F1{R}{G} grafisk skärm"]
-    keys += [f"{L}Ctrl+Alt+F3{R}{G} logga in", f"{L}Strömknappen{R}{G} stäng av säkert (en gång)",
-             f"{L}xhu hjälp{R}{G} kommandon när du är inloggad"]
+    keys += [f"{L}Ctrl+Alt+F3{R}{G} logga in", f"{L}⏻{R}{G} stäng av (en gång)", f"{L}xhu hjälp{R}{G} kommandon"]
     return f"{G}" + "   ·   ".join(keys) + R
-
-
-def columns(left, right, lw, gap=4):
-    out = []
-    for i in range(max(len(left), len(right))):
-        a = left[i] if i < len(left) else ""
-        b = right[i] if i < len(right) else ""
-        out.append(pad(a, lw) + " " * gap + b)
-    return out
 
 
 def screen():
     size = shutil.get_terminal_size((100, 30))
     cols, rows = size.columns, size.lines
     s = kiosk() or fallback()
-    m = 2                                   # marginal
+    m = 2
     w = cols - 2 * m
-    body = []
-    body += part_brand(s, w)
-    body.append("")
-    body.append(D + "─" * w + R)
+    body = part_header(s, w, rows) + [""]
+    room = rows - len(body) - 3
     if w >= 150:
-        lw = min(78, int(w * 0.44))
-        left = part_code(s) + [""] + part_status(s, lw) + [""] + part_devices(s, lw, 5)
-        right = part_services(s, w - lw - 4) + [""] + part_events(s, w - lw - 4, 6)
-        body += columns(left, right, lw)
+        cw = (w - 4) // 3
+        h1 = max(8, min(room // 2 + 2, 14))
+        r1 = hjoin([(box("STATUS", p_status(s, cw - 4), cw, h1), cw), (box("ENHETER", p_devices(s, cw - 4), cw, h1), cw),
+                    (box("CS2 LIVE", p_cs2(s, cw - 4), cw, h1), cw)])
+        h2 = max(6, room - h1)
+        sh = min(8, max(3, len(s.get("streams") or []) + 2))      # strömmar under diskarna i högra spalten
+        right2 = box("DISKAR", p_disks(s, cw - 4), cw, h2 - sh) + box("STRÖMMAR NU", p_streams(s, cw - 4), cw, sh)
+        r2 = hjoin([(box("TJÄNSTER", p_services(s, 2 * cw - 2), 2 * cw + 2, h2), 2 * cw + 2), (right2, cw)])
+        body += r1 + r2
     else:
-        body += part_code(s) + [""] + part_status(s, w) + [""] + part_services(s, w) + [""] + part_devices(s, w, 4) + [""] + part_events(s, w, 4)
-    # rymmer inte skärmen allt, kortas mitten – tangenterna längst ner syns alltid
+        for t, f in (("STATUS", p_status), ("TJÄNSTER", p_services), ("ENHETER", p_devices), ("CS2 LIVE", p_cs2), ("DISKAR", p_disks)):
+            body += box(t, f(s, w - 4), w)
     room = rows - 3
     if len(body) > room:
         body = body[:room]
     body += [""] * (room - len(body))
     body.append(D + "─" * w + R)
     t = time.localtime()
+    ev = (s.get("events") or [])[-1:] 
+    evs = ""
+    if ev and time.time() - ev[0].get("time", 0) < 600:
+        evs = f"{Y if ev[0].get('kind') == 'warn' else W}{B}{ev[0].get('title', '')}{R} {G}{ago(ev[0].get('time'))}{R}"
     clock = f"{W}{B}{time.strftime('%H:%M', t)}{R}"
-    body.append(pad(part_keys(), w - 7) + " " + clock)
+    left = part_keys()
+    if vlen(left) + vlen(evs) + 12 > w:
+        evs = ""
+    body.append(pad(left, w - 8 - vlen(evs) - 3) + evs + "   " + clock)
     return "\033[H" + "\n".join(" " * m + cut(x, w) + "\033[K" for x in body) + "\033[J"
 
 
 def main():
+    if VT:
+        sys.stdout.write("".join(f"\033]P{k}{v}" for k, v in PALETTE.items()))
     sys.stdout.write("\033[?25l\033[2J")
     while True:
         try:
