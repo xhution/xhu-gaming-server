@@ -48,7 +48,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.26.2"   # höj vid varje ny funktion: 0.18.0 = Filer: visa bilder, filmer, musik och dokument direkt, markera flera och ladda ner som zip
+VERSION = "0.27.0"   # höj vid varje ny funktion: 0.18.0 = Filer: visa bilder, filmer, musik och dokument direkt, markera flera och ladda ner som zip
 PORT = int(os.environ.get("XHU_SERVER_PORT", "8484"))
 TLS_PORT = int(os.environ.get("XHU_SERVER_TLS_PORT", "8443"))
 # Cloudflare Tunnel lämnar trafiken här (bara på 127.0.0.1). Den räknas aldrig som serverns egen skärm.
@@ -885,6 +885,7 @@ def app_logs(aid, a):
                 rc, out = sh(["journalctl", "-u", name + ".service", "-n", "120", "--no-pager", "-o", "short-iso"], 20)
             parts.append(f"===== {name} =====\n" + (out.strip() or "(tomt)"))
     txt = "\n\n".join(parts)
+    txt = re.sub(r"(DISCORD_TOKEN=)\S+", r"\1•••", txt)
     txt = re.sub(r"(github_pat_|ghp_)[A-Za-z0-9_]+", r"\1•••", txt)      # visa aldrig nycklar
     txt = re.sub(r"(rcon_password|sv_setsteamaccount|sv_password|GH_TOKEN=|CC_PASSWORD=)(\s*)\S+", r"\1\2•••", txt)
     return txt[-30000:]

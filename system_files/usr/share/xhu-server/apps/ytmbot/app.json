@@ -1,0 +1,20 @@
+{
+  "id": "ytmbot",
+  "name": "XHU Music (ytmbot)",
+  "desc": "YouTube Music dygnet runt: lyssna i webbläsaren och spela i Discord, även när speldatorn är avstängd. (ytm-rs + XHU Music Bot)",
+  "port": 7789,
+  "open": "http://{host}:7789",
+  "ports": ["7789/tcp"],
+  "min_free_gb": 4,
+  "data": ["state"],
+  "data_owner": 1000,
+  "note": "Koden till webbspelaren står under Logg. Stäng av boten på speldatorn först, annars svarar två botar i Discord.",
+  "settings": [
+    {"key": "DISCORD_TOKEN", "label": "Discord-token (samma som i .env på speldatorn, tom = bara webbspelaren)", "default": "", "secret": true,
+     "help": "Discord Developer Portal → din bot → Bot → Reset Token."},
+    {"key": "DISCORD_GUILD_ID", "label": "Server-ID i Discord (tom = den första servern boten är med i)", "default": ""},
+    {"key": "WEB_CODE", "label": "Egen kod till webbspelaren, minst 12 tecken (tom = skapas åt dig, se Logg)", "default": "", "secret": true},
+    {"key": "ALLOWED_USER_IDS", "label": "Discord-id för dem som får styra boten, med komma emellan (tom = alla i röstkanalen)", "default": ""},
+    {"key": "PUBLIC_URL", "label": "Adress utanför hemmet, t.ex. https://ytmbot.joachimkantola.se (tom = bara hemma och via Tailscale)", "default": ""}
+  ]
+}

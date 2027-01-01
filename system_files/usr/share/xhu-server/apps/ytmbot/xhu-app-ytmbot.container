@@ -1,0 +1,24 @@
+[Unit]
+Description=xhu app: XHU Music (ytmbot)
+After=network.target
+
+[Container]
+ContainerName=xhu-app-ytmbot
+Image=ghcr.io/xhution/xhu-ytmbot-runtime:latest
+AutoUpdate=registry
+Network=host
+SecurityLabelDisable=true
+DropCapability=all
+NoNewPrivileges=true
+ShmSize=512m
+Volume=@DATA@/state:/data
+EnvironmentFile=@ENV@
+
+[Service]
+Restart=always
+RestartSec=5
+TimeoutStartSec=900
+TimeoutStopSec=20
+
+[Install]
+WantedBy=multi-user.target

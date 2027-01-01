@@ -60,3 +60,39 @@ jobs:
           sudo podman build --pull=newer -t "$IMG" runtime/xmedia
           echo "${{ secrets.GITHUB_TOKEN }}" | sudo podman login ghcr.io -u "${{ github.actor }}" --password-stdin
           sudo podman push "$IMG"
+
+  ytmbot-runtime:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Bygg ytmbot-runtime (ytm-rs utan skärm + XHU Music Bot, utan nycklar)
+        run: |
+          OWNER="$(echo '${{ github.repository_owner }}' | tr '[:upper:]' '[:lower:]')"
+          echo "IMG=ghcr.io/${OWNER}/xhu-ytmbot-runtime:latest" >> "$GITHUB_ENV"
+          sudo podman build --pull=newer -t "ghcr.io/${OWNER}/xhu-ytmbot-runtime:latest" runtime/ytmbot
+      - name: Provkör som på servern
+        run: |
+          sudo podman run --rm --entrypoint node "$IMG" --test /app/test/bot.test.js /app/test/web.test.js /app/test/linux.test.js /app/test/search.test.js
+          sudo install -d -o 1000 -g 1000 /tmp/state
+          sudo podman run -d --name t --network host --cap-drop all --security-opt no-new-privileges --shm-size 512m \
+            -v /tmp/state:/data -e WEB_CODE=provkod-12345 "$IMG"
+          ok=0
+          for i in $(seq 40); do
+            curl -fsS -c /tmp/c -H 'x-xhu: 1' -d '{"code":"provkod-12345"}' http://127.0.0.1:7789/api/login >/dev/null 2>&1 \
+              && curl -fsS -b /tmp/c -H 'x-xhu: 1' http://127.0.0.1:7789/api/state | tee /tmp/s | grep -q '"online":true' && ok=1 && break
+            sleep 2
+          done
+          cat /tmp/s; echo; sudo podman logs t
+          [ "$ok" = 1 ]
+          echo "Sökning (bara information, YouTube kan neka GitHubs datorer):"
+          curl -sS -b /tmp/c -H 'x-xhu: 1' -d '{"query":"benson boone in the stars"}' http://127.0.0.1:7789/api/search | head -c 900; echo
+          timeout 6 curl -sS -b /tmp/c http://127.0.0.1:7789/stream.mp3 | wc -c
+          time sudo podman stop -t 20 t
+          sudo podman rm -f t
+      - name: Ladda upp
+        run: |
+          echo "${{ secrets.GITHUB_TOKEN }}" | sudo podman login ghcr.io -u "${{ github.actor }}" --password-stdin
+          sudo podman push "$IMG"
+          sudo podman logout ghcr.io
+          sudo podman rmi -f "$IMG"
+          sudo podman pull -q "$IMG" && echo "Avbilden går att hämta utan inloggning" || echo "::warning::Avbilden är privat – gör paketet xhu-ytmbot-runtime publikt på GitHub"

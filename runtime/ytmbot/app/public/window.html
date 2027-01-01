@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="sv">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#000000">
+<title>ytm-rs – XHU Music</title>
+<link rel="icon" href="/favicon.ico">
+<style>
+:root{--lime:#bffb04;--line:#2b2f24}
+*{box-sizing:border-box}
+body{margin:0;height:100dvh;background:#000;color:#fff;font:16px/1.4 Saira,Inter,-apple-system,"Segoe UI",system-ui,sans-serif;display:flex;flex-direction:column;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+header{display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding:10px 12px}
+header img{width:44px;height:44px;display:block}
+a{color:var(--lime);font-weight:700}
+form{display:flex;gap:8px;flex:1 1 260px;min-width:0}
+input,button{font:inherit;color:#fff;background:#0d0f0a;border:1px solid var(--line);border-radius:8px;min-height:44px;padding:0 14px}
+input{flex:1;min-width:0}button{font-weight:700;cursor:pointer}
+:focus-visible{outline:2px solid var(--lime);outline-offset:2px}
+#screen{flex:1;min-height:0}
+#status{margin:0;padding:0 12px 8px;color:#a9ae9f}
+#status:empty{display:none}
+</style>
+</head>
+<body>
+<header>
+  <a href="/" aria-label="Tillbaka till spelaren"><img src="/logo.png" width="44" height="44" alt="XHU GAMING"></a>
+  <a href="/">Tillbaka</a>
+  <form id="type"><input id="text" placeholder="Tryck på ett fält i bilden, skriv här" aria-label="Text att skriva i ytm-rs" autocapitalize="none" autocorrect="off" spellcheck="false"><button>Skriv</button><button type="button" id="erase">Sudda</button></form>
+</header>
+<p id="status" role="status">Ansluter</p>
+<div id="screen"></div>
+<script type="module">
+import RFB from '/novnc/core/rfb.js';
+const $ = id => document.getElementById(id);
+let rfb, wait = 1000;
+const keysym = c => c < 0x100 ? c : 0x1000000 + c;
+function open() {
+  rfb = new RFB($('screen'), (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/screen', { wsProtocols: ['binary'] });
+  rfb.scaleViewport = true; rfb.background = '#000';
+  rfb.addEventListener('connect', () => { wait = 1000; $('status').textContent = ''; });
+  rfb.addEventListener('disconnect', () => { $('status').textContent = 'Kopplar upp igen'; setTimeout(open, wait); wait = Math.min(wait * 2, 15000); });
+}
+$('type').onsubmit = e => {
+  e.preventDefault();
+  for (const ch of $('text').value) rfb.sendKey(keysym(ch.codePointAt(0)), null);
+  rfb.sendKey(0xff0d, 'Enter'); $('text').value = ''; $('text').blur();
+};
+$('erase').onclick = () => { rfb.sendKey(0xffe3, 'ControlLeft', true); rfb.sendKey(0x61, 'KeyA'); rfb.sendKey(0xffe3, 'ControlLeft', false); rfb.sendKey(0xff08, 'Backspace'); };
+open();
+</script>
+</body>
+</html>

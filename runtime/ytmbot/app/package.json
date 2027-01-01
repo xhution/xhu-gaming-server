@@ -1,0 +1,20 @@
+{
+  "name": "xhu-ytm-bot",
+  "version": "1.3.0",
+  "private": true,
+  "description": "XHU Music Bot: skickar ljudet från ytm-rs till Discord och styr spelaren därifrån.",
+  "type": "module",
+  "engines": { "node": ">=22.12" },
+  "scripts": {
+    "start": "node src/index.js",
+    "register": "node src/register-commands.js",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "@discordjs/voice": "^0.19.0",
+    "discord.js": "^14.25.1",
+    "dotenv": "^17.2.3",
+    "opusscript": "0.0.8",
+    "ws": "^8.18.0"
+  }
+}

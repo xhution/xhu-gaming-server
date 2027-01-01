@@ -47,6 +47,7 @@ Slå på appar från **xhu Server** på speldatorn eller från webbsidan i mobil
 | **CS2-server** | Din egen Counter-Strike 2-server dygnet runt. Spelläge, karta, lösenord och Steam-token ställs in i appen. Behöver 65 GB. | 27015 |
 | **CS2 Manager (ditt eget)** | Ditt eget [CS2 Manager](https://github.com/xhution/cs2-manager) (privat) med profiler, CounterStrikeSharp och plugins. Hämtas från ditt repo med en GitHub-nyckel som du fyller i på servern. | 27015 |
 | **xhu AI** (Ollama + Open WebUI) | AI-chatt som alltid är igång. Använder grafikkortet i NVIDIA-versionen. | 3000 |
+| **XHU Music** (ytmbot) | YouTube Music dygnet runt: lyssna och sök i webbläsaren, spela i Discord. ytm-rs körs utan skärm i containern (`runtime/ytmbot`). | 7789 |
 
 Brandväggen öppnar appens portar bara när appen är på. CS2-servern och CS2 Manager kan inte vara på samtidigt, eftersom båda använder port 27015.
 

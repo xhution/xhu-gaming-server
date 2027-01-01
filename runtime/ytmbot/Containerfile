@@ -1,0 +1,23 @@
+# xhu ytmbot-runtime: ytm-rs (Aeri) utan skärm + XHU Music Bot. Inga nycklar finns i avbilden –
+# Discord-token kommer från appens inställningar på servern.
+FROM docker.io/library/node:22-bookworm-slim AS node
+
+FROM docker.io/library/ubuntu:24.04
+ENV DEBIAN_FRONTEND=noninteractive
+COPY --from=node /usr/local/bin/node /usr/local/bin/node
+COPY --from=node /usr/local/lib/node_modules /usr/local/lib/node_modules
+# ytm-rs: senaste versionen, annars en känd
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl && \
+    V="$(curl -fsSLI --retry 3 -o /dev/null -w '%{url_effective}' https://github.com/grapedjuice/aeri/releases/latest | sed -n 's#.*/tag/v\([0-9.]*\)$#\1#p')" && \
+    { curl -fsSL --retry 3 -o /tmp/aeri.deb "https://github.com/grapedjuice/aeri/releases/download/v${V:-0.5.2}/aeri_${V:-0.5.2}_amd64.deb" || \
+      curl -fsSL --retry 3 -o /tmp/aeri.deb https://github.com/grapedjuice/aeri/releases/download/v0.5.2/aeri_0.5.2_amd64.deb; } && \
+    apt-get install -y --no-install-recommends /tmp/aeri.deb xvfb openbox x11vnc novnc pulseaudio pulseaudio-utils libasound2-plugins \
+      libgl1-mesa-dri libgl1 libegl1 fonts-noto-core fonts-noto-cjk ffmpeg procps tini && \
+    apt-get clean && rm -rf /var/lib/apt/lists/* /tmp/aeri.deb && \
+    (id -u ubuntu >/dev/null 2>&1 && userdel -r ubuntu || true) && useradd -m -u 1000 -s /bin/bash xhu
+COPY app /app
+RUN cd /app && node /usr/local/lib/node_modules/npm/bin/npm-cli.js ci --omit=dev --no-audit --no-fund && rm -rf /root/.npm
+COPY start.sh /usr/local/bin/xhu-ytmbot
+RUN chmod 0755 /usr/local/bin/xhu-ytmbot
+USER 1000
+ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/xhu-ytmbot"]

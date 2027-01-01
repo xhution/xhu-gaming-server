@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="sv">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>XHU Music</title>
+<link rel="icon" href="/favicon.ico">
+<style>
+:root{--lime:#bffb04;--bg:#000;--line:#2b2f24;--text:#fff;--dim:#a9ae9f}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;background:var(--bg);color:var(--text);font:16px/1.45 Saira,Inter,"Segoe UI",system-ui,sans-serif;display:grid;place-items:center;padding:24px}
+main{width:min(880px,100%);display:grid;grid-template-columns:260px 1fr;gap:48px;align-items:center}
+.logo{width:100%;height:auto;display:block}
+h1{font-size:clamp(28px,5vw,44px);line-height:1.08;font-weight:900;font-style:italic;margin:6px 0 4px;overflow-wrap:anywhere;text-wrap:balance}
+.artist{font-size:19px;color:var(--dim);margin:0;min-height:28px;overflow-wrap:anywhere}
+.status{display:flex;align-items:center;gap:10px;color:var(--lime);font-weight:700;margin:0}
+.status i{width:10px;height:10px;border:2px solid var(--lime);border-radius:50%}
+.status.on i{background:var(--lime)}
+.controls{display:flex;gap:10px;margin:26px 0}
+button,select{font:inherit;color:var(--text);background:#0d0f0a;border:1px solid var(--line);border-radius:8px;min-height:48px;padding:0 18px}
+button{font-weight:700;cursor:pointer}
+button svg{display:block;width:22px;height:22px;fill:currentColor}
+button:hover:not(:disabled){border-color:var(--lime)}
+button:disabled{opacity:.4;cursor:default}
+button.main{background:var(--lime);border-color:var(--lime);color:#000}
+:focus-visible{outline:2px solid var(--lime);outline-offset:3px}
+label{display:block;color:var(--dim);margin-bottom:6px}
+.row{display:flex;gap:10px;margin-bottom:22px}
+select{flex:1;min-width:0}
+input[type=range]{width:100%;accent-color:var(--lime);height:28px;margin:0}
+#web{border-top:1px solid var(--line);margin-top:24px;padding-top:20px}#web[hidden]{display:none}#web h2{font-size:20px;font-weight:900;font-style:italic;margin:0 0 10px}#web p{margin:0 0 12px;overflow-wrap:anywhere}#web a{color:var(--lime)}#webcode{font:700 20px/1.4 Consolas,monospace;letter-spacing:.04em}
+.foot{display:flex;flex-wrap:wrap;gap:10px;border-top:1px solid var(--line);margin-top:24px;padding-top:20px}
+#error{min-height:24px;margin:14px 0 0;font-weight:600}
+@media(max-width:720px){main{grid-template-columns:1fr;gap:24px}.logo{width:170px}body{place-items:start center}}
+</style>
+</head>
+<body>
+<main>
+  <img class="logo" src="/logo.png" width="256" height="256" alt="XHU GAMING">
+  <section>
+    <p class="status" id="status"><i></i><span>Ansluter</span></p>
+    <h1 id="title">XHU Music</h1>
+    <p class="artist" id="artist"></p>
+    <div class="controls">
+      <button id="previous" aria-label="Föregående låt"><svg viewBox="0 0 24 24"><path d="M5 5h3v14H5zM20 5v14L9 12z"/></svg></button>
+      <button id="toggle" class="main" aria-label="Spela"><svg viewBox="0 0 24 24"><path id="icon" d="M7 4v16l13-8z"/></svg></button>
+      <button id="skip" aria-label="Nästa låt"><svg viewBox="0 0 24 24"><path d="M16 5h3v14h-3zM4 5v14l11-7z"/></svg></button>
+    </div>
+    <label for="channel">Röstkanal</label>
+    <div class="row"><select id="channel"></select><button id="follow">Följ ytm-rs</button></div>
+    <label for="volume">Volym i Discord: <span id="percent">100</span> %</label>
+    <input id="volume" type="range" min="0" max="150" step="5" value="100">
+    <div class="foot">
+      <button id="stop">Stoppa ljudet</button><button id="leave">Lämna kanalen</button><button id="shutdown">Stäng av boten</button>
+    </div>
+    <div id="web" hidden><h2>Lyssna i webbläsaren</h2><p id="weburl"></p><p>Kod: <span id="webcode"></span></p><p id="webhint"></p><button id="newcode">Byt kod</button></div>
+    <p id="error" role="alert"></p>
+  </section>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+let busy = false, closed = false, channels = '';
+const PLAY = 'M7 4v16l13-8z', PAUSE = 'M6 4h4v16H6zM14 4h4v16h-4z';
+function show(s) {
+  if ('web' in s) showWeb(s.web);
+  const idle = !s.ready || s.mode === 'idle', follow = s.mode === 'follow', waiting = follow && !s.pid;
+  $('status').className = 'status' + (!idle && !s.paused && !waiting ? ' on' : '');
+  $('status').lastChild.textContent = !s.ready ? 'Loggar in på Discord' : idle ? 'Redo på ' + s.guild : waiting ? 'Väntar på ytm-rs' : s.paused ? 'Pausad' : 'Spelar i Discord';
+  $('title').textContent = idle ? 'XHU Music' : waiting ? 'Starta ytm-rs' : s.title || 'ytm-rs';
+  $('artist').textContent = idle ? 'Välj röstkanal och följ ytm-rs.' : waiting ? 'Ljudet kopplas på av sig självt.' : s.artist || '';
+  $('icon').setAttribute('d', idle || s.paused ? PLAY : PAUSE);
+  $('toggle').setAttribute('aria-label', idle || s.paused ? 'Spela' : 'Pausa');
+  $('previous').disabled = !follow; $('toggle').disabled = $('skip').disabled = $('stop').disabled = idle;
+  $('leave').disabled = !s.channelId; $('follow').disabled = !s.ready || follow;
+  const list = JSON.stringify(s.channels || []);
+  if (list !== channels) {
+    channels = list;
+    const chosen = $('channel').value || s.channelId || (s.channels || []).find(c => c.people)?.id;
+    $('channel').replaceChildren(...(s.channels || []).map(c => new Option(c.name + (c.people ? ' (' + c.people + ' inne)' : ''), c.id)));
+    if (chosen) $('channel').value = chosen;
+  }
+  if (s.ready && document.activeElement !== $('volume')) { $('volume').value = s.volume; $('percent').textContent = s.volume; }
+}
+let webKey = '';
+function showWeb(w) {
+  const key = JSON.stringify(w || null);
+  if (key === webKey) return;
+  webKey = key; $('web').hidden = !w;
+  if (!w) return;
+  $('weburl').replaceChildren(w.url ? Object.assign(document.createElement('a'), { href: w.url, textContent: w.url, target: '_blank', rel: 'noopener' }) : w.error || 'Hämtar adress');
+  $('webcode').textContent = w.code;
+  $('webhint').textContent = (w.listeners ? 'Lyssnar just nu: ' + w.listeners + '. ' : '') + (w.queue ? '' : 'Kö och omslag visas när Stream Deck-styrningen är på i ytm-rs.');
+}
+async function call(name, body) {
+  const options = { headers: { 'x-xhu': '1' } };
+  if (name !== 'state') { options.method = 'POST'; options.body = JSON.stringify(body || {}); }
+  const res = await fetch('/api/' + name, options), data = await res.json();
+  if (!res.ok) throw new Error(data.error);
+  return data;
+}
+async function act(name, body) {
+  busy = true; $('error').textContent = '';
+  try { show(await call(name, body)); } catch (e) { $('error').textContent = e instanceof TypeError ? 'Boten svarar inte.' : e.message; }
+  busy = false;
+}
+for (const id of ['previous', 'toggle', 'skip', 'stop', 'leave']) $(id).onclick = () => act(id);
+$('follow').onclick = () => act('follow', { channelId: $('channel').value });
+$('newcode').onclick = () => { if (confirm('Byta kod? Alla inloggade enheter loggas ut.')) act('newcode'); };
+$('volume').oninput = e => { $('percent').textContent = e.target.value; };
+$('volume').onchange = e => { act('volume', { percent: +e.target.value }); e.target.blur(); };
+function off(text) { show({ ready: false }); $('status').lastChild.textContent = 'Avstängd'; $('artist').textContent = text; }
+$('shutdown').onclick = async () => { await act('shutdown'); closed = true; off('Starta den igen från skrivbordet.'); };
+async function poll() {
+  if (!closed && !busy) try { const s = await call('state'); if (!busy && !closed) show(s); } catch { off('Boten svarar inte. Starta den från skrivbordet.'); }
+  setTimeout(poll, 1500);
+}
+poll();
+</script>
+</body>
+</html>

@@ -1,0 +1,277 @@
+<!doctype html>
+<html lang="sv">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#000000">
+<meta name="apple-mobile-web-app-title" content="XHU Music">
+<title>XHU Music</title>
+<link rel="icon" href="/favicon.ico"><link rel="apple-touch-icon" href="/icon.png"><link rel="manifest" href="/manifest.webmanifest">
+<style>
+:root{--lime:#bffb04;--line:#2b2f24;--text:#fff;--dim:#a9ae9f;--field:#0d0f0a}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;min-height:100dvh;background:#000;color:var(--text);font:16px/1.45 Saira,Inter,-apple-system,"Segoe UI",system-ui,sans-serif;padding:max(20px,env(safe-area-inset-top)) 20px max(28px,env(safe-area-inset-bottom))}
+button,input,select{font:inherit;color:var(--text);background:var(--field);border:1px solid var(--line);border-radius:8px;min-height:48px;padding:0 16px}
+button{font-weight:700;cursor:pointer;touch-action:manipulation}
+button:disabled{opacity:.4}
+button.lime{background:var(--lime);border-color:var(--lime);color:#000}
+:focus-visible{outline:2px solid var(--lime);outline-offset:3px}
+svg{display:block;width:24px;height:24px;fill:currentColor}
+h1,h2,p{margin:0}
+#login{max-width:340px;margin:8vh auto 0;display:grid;gap:14px}
+#login img{width:190px;height:190px;margin:0 auto 16px}
+#login input{text-align:center;font-size:20px;letter-spacing:.06em}
+label{color:var(--dim)}
+#player{max-width:960px;margin:0 auto}
+.brand{width:64px;height:64px;display:block;margin-bottom:20px}
+.cols{display:grid;grid-template-columns:minmax(0,1fr);gap:12px}
+.art{width:100%;max-width:400px;aspect-ratio:1;display:grid;place-items:center;margin-bottom:20px}
+.art img{width:100%;height:100%;object-fit:contain}
+.nocover .brand{display:none}.nocover .art{aspect-ratio:auto;max-width:220px}
+#title{font-size:clamp(26px,7vw,38px);line-height:1.1;font-weight:900;font-style:italic;overflow-wrap:anywhere;text-wrap:balance}
+#artist{color:var(--dim);font-size:18px;margin-top:4px;min-height:27px;overflow-wrap:anywhere}
+#seek,#volume{width:100%;height:32px;min-height:0;padding:0;margin:14px 0 0;accent-color:var(--lime);background:none;border:0}
+.time{display:flex;justify-content:space-between;color:var(--dim);font-size:14px;font-variant-numeric:tabular-nums}
+.controls{display:flex;gap:10px;margin:16px 0}
+.controls button{flex:1;display:grid;place-items:center;min-height:56px;padding:0}
+#listen{width:100%;min-height:56px;font-size:18px}
+#window{display:block;color:var(--lime);font-weight:700;padding:14px 0 4px;text-align:center}
+#note{color:var(--dim);margin-top:10px;min-height:24px}
+#error{font-weight:600;min-height:24px;margin-top:6px}
+h2{font-size:20px;font-weight:900;font-style:italic;margin-bottom:12px}
+.add{display:flex;gap:10px;margin-bottom:8px}
+.add input,.add select{flex:1;min-width:0}
+#bot{margin-bottom:36px}#bot label{display:block;margin:16px 0 6px}#botStatus{color:var(--lime);font-weight:700}#botError{font-weight:600;min-height:24px;margin-top:8px}
+.pair{display:flex;gap:10px;margin-top:14px}.pair button{flex:1;padding:0 8px}
+ol{list-style:none;margin:0;padding:0}
+li{display:flex;align-items:center;gap:8px;border-bottom:1px solid var(--line)}
+li .song{flex:1;min-width:0;text-align:left;background:none;border:0;padding:10px 0;font-weight:400;min-height:60px}
+li b,li span{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+li span{color:var(--dim);font-size:14px}
+#find{margin-bottom:36px}#findNote{color:var(--dim);margin:2px 0 6px}#results .song{display:flex;align-items:center;gap:12px}#results .song div{min-width:0}#results img{width:48px;height:48px;object-fit:contain;flex:none}
+li .plus{width:48px;padding:0;font-size:24px;color:var(--lime)}
+li .remove{background:none;border:0;width:48px;padding:0;display:grid;place-items:center;color:var(--dim)}
+li .remove svg{width:18px;height:18px}
+@media(hover:hover){button:hover:not(:disabled){border-color:var(--lime)}li .song:hover b{color:var(--lime)}}
+@media(min-width:800px){.cols{grid-template-columns:400px minmax(0,1fr);gap:56px}body{padding-top:36px}}
+</style>
+</head>
+<body>
+<form id="login" hidden>
+  <img src="/logo.png" width="190" height="190" alt="XHU GAMING">
+  <label for="code">Kod</label>
+  <input id="code" name="password" type="text" autocomplete="current-password" autocapitalize="none" autocorrect="off" spellcheck="false" required>
+  <button class="lime">Logga in</button>
+  <p id="loginError" role="alert"></p>
+</form>
+<main id="player" class="nocover" hidden>
+  <img class="brand" src="/logo.png" width="64" height="64" alt="XHU GAMING">
+  <div class="cols">
+    <section>
+      <div class="art"><img id="cover" src="/logo.png" alt="" referrerpolicy="no-referrer"></div>
+      <h1 id="title">XHU Music</h1>
+      <p id="artist"></p>
+      <div id="progress" hidden>
+        <input id="seek" type="range" min="0" max="1" value="0" aria-label="Plats i låten">
+        <div class="time"><span id="now">0:00</span><span id="total">0:00</span></div>
+      </div>
+      <div class="controls">
+        <button id="prev" aria-label="Föregående låt"><svg viewBox="0 0 24 24"><path d="M5 5h3v14H5zM20 5v14L9 12z"/></svg></button>
+        <button id="toggle" aria-label="Spela"><svg viewBox="0 0 24 24"><path id="icon" d="M7 4v16l13-8z"/></svg></button>
+        <button id="next" aria-label="Nästa låt"><svg viewBox="0 0 24 24"><path d="M16 5h3v14h-3zM4 5v14l11-7z"/></svg></button>
+      </div>
+      <button id="listen" class="lime">Lyssna här</button>
+      <a id="window" href="/window" hidden>Sök och välj musik i ytm-rs</a>
+      <p id="note"></p>
+      <p id="error" role="alert"></p>
+    </section>
+    <div>
+    <section id="find">
+      <h2>Sök musik</h2>
+      <form class="add" id="search"><input id="query" type="search" placeholder="Låt, artist eller länk" aria-label="Sök musik" autocomplete="off" autocorrect="off" enterkeyhint="search" required><button id="go">Sök</button></form>
+      <p id="findNote" role="status"></p>
+      <ol id="results"></ol>
+    </section>
+    <section id="bot">
+      <h2>Discord</h2>
+      <p id="botStatus"></p>
+      <div id="botControls">
+        <label for="channel">Röstkanal</label>
+        <div class="add"><select id="channel"></select><button id="follow">Spela där</button></div>
+        <label for="volume">Volym i Discord: <span id="percent">100</span> %</label>
+        <input id="volume" type="range" min="0" max="150" step="5" value="100">
+        <div class="pair"><button id="stop">Stoppa ljudet</button><button id="leave">Lämna kanalen</button></div>
+      </div>
+      <p id="botError" role="alert"></p>
+    </section>
+    <section id="side" hidden>
+      <h2>Näst på tur</h2>
+      <ol id="queue"></ol>
+    </section>
+    </div>
+  </div>
+</main>
+<audio id="audio" preload="none"></audio>
+<script>
+const $ = id => document.getElementById(id), audio = $('audio');
+const PLAY = 'M7 4v16l13-8z', PAUSE = 'M6 4h4v16H6zM14 4h4v16h-4z';
+const clock = s => Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0');
+let listening = false, retry = 0, retryTimer, dragging = false, queueKey = '', metaKey = '', channelKey = '', botBusy = false, volumeDrag = false, timer, state = {};
+async function api(path, body) {
+  const res = await fetch('/api/' + path, { method: body ? 'POST' : 'GET', headers: { 'x-xhu': '1' }, body: body && JSON.stringify(body) });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw Object.assign(new Error(data.error || 'Datorn svarar inte.'), { status: res.status });
+  return data;
+}
+function login() { stopAudio(); $('player').hidden = true; $('login').hidden = false; }
+$('login').onsubmit = async e => {
+  e.preventDefault(); $('loginError').textContent = '';
+  try { await api('login', { code: $('code').value }); $('code').value = ''; $('login').hidden = true; poll(); }
+  catch (error) { $('loginError').textContent = error.message; }
+};
+async function command(cmd, extra) {
+  $('error').textContent = '';
+  try { await api('command', { cmd, ...extra }); clearTimeout(timer); timer = setTimeout(poll, 350); return true; }
+  catch (error) { if (error.status === 401) login(); else $('error').textContent = error instanceof TypeError ? 'Ingen kontakt med datorn.' : error.message; }
+}
+for (const id of ['prev', 'toggle', 'next']) $(id).onclick = () => command(id);
+$('seek').oninput = e => { dragging = true; $('now').textContent = clock(+e.target.value); };
+$('seek').onchange = async e => { await command('seek', { value: +e.target.value }); dragging = false; };
+let searching = 0;
+async function find(path, body) {
+  try { return await api(path, body); }
+  catch (error) { if (error.status === 401) login(); $('findNote').textContent = error instanceof TypeError ? 'Ingen kontakt med datorn.' : error.message; }
+}
+$('search').onsubmit = async e => {
+  e.preventDefault();
+  const text = $('query').value.trim(), turn = ++searching;
+  $('query').blur(); $('results').replaceChildren();
+  if (/^https?:\/\//i.test(text)) {
+    $('findNote').textContent = 'Lägger till låten';
+    if (await find('command', { cmd: 'enqueue', value: text })) { $('findNote').textContent = 'Låten spelas härnäst.'; $('query').value = ''; poll(); }
+    return;
+  }
+  $('findNote').textContent = 'Söker'; $('go').disabled = true;
+  const data = await find('search', { query: text });
+  $('go').disabled = false;
+  if (!data || turn !== searching) return;
+  $('findNote').textContent = 'Tryck på en låt för att spela den, eller på + för att lägga den i kön.';
+  $('results').replaceChildren(...data.songs.map(result));
+};
+function result(song) {
+  const li = document.createElement('li'), play = document.createElement('button'), img = document.createElement('img'), words = document.createElement('div'), b = document.createElement('b'), span = document.createElement('span'), add = document.createElement('button');
+  img.src = song.cover || '/icon.png'; img.alt = ''; img.width = img.height = 48; img.referrerPolicy = 'no-referrer'; img.loading = 'lazy';
+  b.textContent = song.title; span.textContent = [song.artist, song.duration].filter(Boolean).join(', ');
+  words.append(b, span); play.className = 'song'; play.append(img, words);
+  play.onclick = async () => {
+    $('findNote').textContent = 'Startar ' + song.title; $('results').inert = true;
+    if (await find('play', { id: song.id })) $('findNote').textContent = 'Spelar ' + song.title;
+    $('results').inert = false; poll();
+  };
+  add.className = 'plus'; add.textContent = '+'; add.setAttribute('aria-label', 'Lägg ' + song.title + ' i kön');
+  add.onclick = async () => { if (await find('command', { cmd: 'add', id: song.id })) { $('findNote').textContent = song.title + ' ligger i kön.'; poll(); } };
+  li.append(play, add); return li;
+}
+async function bot(action, body) {
+  $('botError').textContent = ''; botBusy = true; $('botControls').inert = true;
+  if (action === 'follow') $('botStatus').textContent = 'Ansluter';
+  try { await api('bot/' + action, body || {}); }
+  catch (error) { if (error.status === 401) login(); else $('botError').textContent = error instanceof TypeError ? 'Ingen kontakt med datorn.' : error.message; }
+  botBusy = false; $('botControls').inert = false;
+  if (!$('player').hidden) poll();
+}
+$('follow').onclick = () => bot('follow', { channelId: $('channel').value });
+$('stop').onclick = () => bot('stop'); $('leave').onclick = () => bot('leave');
+$('volume').oninput = e => { volumeDrag = true; $('percent').textContent = e.target.value; };
+$('volume').onchange = async e => { await bot('volume', { percent: +e.target.value }); volumeDrag = false; };
+function showBot(b) {
+  $('bot').hidden = !b;
+  if (!b || botBusy) return;
+  const list = b.channels || [], here = list.find(c => c.id === b.channelId), idle = !b.ready || b.mode === 'idle';
+  $('botControls').hidden = !b.ready;
+  $('botStatus').textContent = !b.ready ? b.error || 'Boten loggar in på Discord' : idle ? (here ? 'Inne i ' + here.name + ', tyst' : 'Inte ansluten') : (b.paused ? 'Pausad i ' : 'Spelar i ') + (here ? here.name : 'Discord');
+  $('follow').disabled = !list.length || b.mode === 'follow'; $('stop').disabled = idle; $('leave').disabled = !b.channelId;
+  const key = JSON.stringify(list);
+  if (key !== channelKey) {
+    const chosen = channelKey && $('channel').value || b.channelId || list.find(c => c.people)?.id;
+    channelKey = key;
+    $('channel').replaceChildren(...list.map(c => new Option(c.name + (c.people ? ' (' + c.people + ' inne)' : ''), c.id)));
+    if (list.some(c => c.id === chosen)) $('channel').value = chosen;
+  }
+  if (b.ready && !volumeDrag) { $('volume').value = b.volume; $('percent').textContent = b.volume; }
+}
+$('cover').onerror = () => { if (!$('cover').src.endsWith('/logo.png')) $('cover').src = '/logo.png'; $('player').className = 'nocover'; };
+
+// Lyssnandet är en livesändning: starta alltid om från nuet i stället för att fortsätta på gammalt ljud.
+function startAudio() {
+  clearTimeout(retryTimer); listening = true; audio.src = '/stream.mp3?' + Date.now();
+  audio.play().catch(error => { if (error.name === 'NotAllowedError') { stopAudio(); $('error').textContent = 'Tryck på Lyssna här igen.'; } });
+  label();
+}
+function stopAudio() { listening = false; clearTimeout(retryTimer); audio.pause(); audio.removeAttribute('src'); audio.load(); label(); }
+function label(text) {
+  $('listen').textContent = listening ? 'Sluta lyssna' : 'Lyssna här'; $('listen').className = listening ? '' : 'lime';
+  $('note').textContent = text ?? (listening ? 'Ljudet ligger några sekunder efter knapparna.' : '');
+  if ('mediaSession' in navigator) navigator.mediaSession.playbackState = listening && state.playing ? 'playing' : listening ? 'paused' : 'none';
+}
+function reconnect() {
+  if (!listening) return;
+  label('Kopplar upp igen …'); clearTimeout(retryTimer);
+  retryTimer = setTimeout(startAudio, Math.min(15000, 1000 * 2 ** retry++));
+}
+$('listen').onclick = () => { $('error').textContent = ''; retry = 0; listening ? stopAudio() : startAudio(); };
+audio.onerror = audio.onended = reconnect;
+audio.onplaying = () => { retry = 0; label(); };
+let lastTime = 0, lastMove = 0;
+setInterval(() => { // strömmen kan frysa utan felhändelse när nätet byts
+  if (!listening || audio.paused) { lastMove = Date.now(); return; }
+  if (audio.currentTime !== lastTime) { lastTime = audio.currentTime; lastMove = Date.now(); }
+  else if (Date.now() - lastMove > 12000) { lastMove = Date.now(); reconnect(); }
+}, 2000);
+if ('mediaSession' in navigator) {
+  const on = (name, fn) => { try { navigator.mediaSession.setActionHandler(name, fn); } catch {} };
+  on('play', () => { if (!listening || audio.paused) startAudio(); if (!state.playing) command('toggle'); });
+  on('pause', () => { if (state.playing) command('toggle'); });
+  on('nexttrack', () => command('next')); on('previoustrack', () => command('prev'));
+}
+function show(s) {
+  state = s;
+  showBot(s.bot);
+  $('window').hidden = !s.screen;
+  $('player').hidden = false; $('login').hidden = true;
+  $('title').textContent = s.online ? s.title || 'Inget spelas' : 'ytm-rs är inte igång';
+  $('artist').textContent = s.online ? s.artist || '' : 'Starta det på datorn.';
+  $('icon').setAttribute('d', s.playing ? PAUSE : PLAY); $('toggle').setAttribute('aria-label', s.playing ? 'Pausa' : 'Spela');
+  for (const id of ['prev', 'toggle', 'next']) $(id).disabled = !s.online;
+  const art = s.cover || '/logo.png', meta = [s.title, s.artist, art].join('\n');
+  if (meta !== metaKey) {
+    metaKey = meta; $('cover').src = art; $('player').className = s.cover ? '' : 'nocover'; document.title = s.title ? s.title + ' – XHU Music' : 'XHU Music';
+    if ('mediaSession' in navigator) navigator.mediaSession.metadata = new MediaMetadata({ title: s.title || 'XHU Music', artist: s.artist || '', artwork: [{ src: new URL(s.cover || '/icon.png', location).href }] });
+  }
+  $('progress').hidden = !(s.full && s.duration);
+  if (!dragging && s.full) { $('seek').max = s.duration || 1; $('seek').value = s.position; $('now').textContent = clock(s.position); $('total').textContent = clock(s.duration); }
+  $('side').hidden = !s.full;
+  const key = JSON.stringify(s.queue);
+  if (key !== queueKey) {
+    queueKey = key;
+    $('queue').replaceChildren(...s.queue.map(q => {
+      const li = document.createElement('li'), song = document.createElement('button'), b = document.createElement('b'), span = document.createElement('span'), x = document.createElement('button');
+      b.textContent = q.title; span.textContent = q.artist; song.className = 'song'; song.append(b, span); song.onclick = () => command('jump', { value: q.index, id: q.id });
+      x.className = 'remove'; x.setAttribute('aria-label', 'Ta bort ' + q.title); x.innerHTML = '<svg viewBox="0 0 24 24"><path d="M5 3l7 7 7-7 2 2-7 7 7 7-2 2-7-7-7 7-2-2 7-7-7-7z"/></svg>'; x.onclick = () => command('remove', { value: q.index, id: q.id });
+      li.append(song, x); return li;
+    }));
+    if (!s.queue.length) { const li = document.createElement('li'); li.textContent = 'Kön är tom.'; li.style.border = 0; $('queue').append(li); }
+  }
+}
+async function poll() {
+  clearTimeout(timer);
+  try { show(await api('state')); if ($('error').textContent === 'Ingen kontakt med datorn.') $('error').textContent = ''; }
+  catch (error) { if (error.status === 401) return login(); $('player').hidden = false; $('error').textContent = 'Ingen kontakt med datorn.'; }
+  timer = setTimeout(poll, document.hidden ? 5000 : 1500);
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden && !$('player').hidden) poll(); });
+poll();
+</script>
+</body>
+</html>
