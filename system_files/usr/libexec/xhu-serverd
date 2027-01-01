@@ -48,7 +48,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.27.0"   # höj vid varje ny funktion: 0.18.0 = Filer: visa bilder, filmer, musik och dokument direkt, markera flera och ladda ner som zip
+VERSION = "0.28.0"   # höj vid varje ny funktion: 0.18.0 = Filer: visa bilder, filmer, musik och dokument direkt, markera flera och ladda ner som zip
 PORT = int(os.environ.get("XHU_SERVER_PORT", "8484"))
 TLS_PORT = int(os.environ.get("XHU_SERVER_TLS_PORT", "8443"))
 # Cloudflare Tunnel lämnar trafiken här (bara på 127.0.0.1). Den räknas aldrig som serverns egen skärm.
@@ -1858,7 +1858,7 @@ def nm_split(line):
 def wifi_status():
     if DRY:
         return {"ok": True, "radio": True, "device": "wlp4s0", "connected": "Hemma", "signal": 74, "ip": "192.168.0.61",
-                "saved": [{"name": "Hemma", "active": True}], "wired": True}
+                "saved": [{"name": "Hemma", "active": True}], "wired": True, "static": static_conf(), "addr": "192.168.0.61", "gw": "192.168.0.1"}
     if not shutil.which("nmcli"):
         return {"ok": False, "error": "Wi-Fi finns inte i den här versionen – tryck Uppdatera först."}
     rc, out = run(["nmcli", "-t", "-f", "DEVICE,TYPE,STATE,CONNECTION", "device"], 15)
@@ -1891,20 +1891,172 @@ def wifi_status():
         f = nm_split(line)
         if len(f) >= 3 and f[1] in ("802-11-wireless", "wifi"):
             saved.append({"name": f[0], "active": f[2] in ("yes", "ja")})
-    return {"ok": True, "radio": radio, "device": dev, "connected": conn, "signal": sig, "ip": ip, "saved": saved, "wired": wired}
+    n = net_now() or {}
+    return {"ok": True, "radio": radio, "device": dev, "connected": conn, "signal": sig, "ip": ip, "saved": saved, "wired": wired,
+            "static": static_conf(), "addr": n.get("ip", ""), "gw": n.get("gw", "")}
 
 
 WIFI_ALWAYS = os.path.join(STATE, "wifi-always")     # finns filen: wifi är på även när kabeln sitter i
+STATIC_IP = os.path.join(STATE, "static-ip.json")   # fast adress: samma adress på kabel och wifi
+
+
+def static_conf():
+    try:
+        with open(STATIC_IP) as f:
+            c = json.load(f)
+        return c if isinstance(c, dict) and c.get("ip") else None
+    except (OSError, ValueError):
+        return None
+
+
+def net_now():
+    """Adressen, nätmasken, routern och DNS på den anslutning som används nu (kabel före wifi)."""
+    rc, out = run(["nmcli", "-t", "-f", "DEVICE,TYPE,STATE,CONNECTION", "device"], 15)
+    best = None
+    for line in out.splitlines():
+        f = nm_split(line)
+        if len(f) >= 4 and f[1] in ("ethernet", "wifi") and (f[2].startswith("connected") or f[2] == "ansluten"):
+            if best is None or f[1] == "ethernet":
+                best = f
+    if not best:
+        return None
+    rc, a = run(["nmcli", "-t", "-g", "IP4.ADDRESS,IP4.GATEWAY,IP4.DNS", "device", "show", best[0]], 10)
+    rows = [r.strip() for r in a.splitlines()]
+    addr = (rows[0].split("|")[0] if rows else "").strip()
+    ip, _, prefix = addr.partition("/")
+    return {"device": best[0], "type": best[1], "conn": best[3], "ip": ip, "prefix": int(prefix or 24),
+            "gw": rows[1].strip() if len(rows) > 1 else "", "dns": (rows[2].split("|")[0].strip() if len(rows) > 2 else "")}
+
+
+def nm_profiles():
+    """Sparade anslutningar för kabel och wifi – alla får samma fasta adress."""
+    rc, out = run(["nmcli", "-t", "-f", "NAME,TYPE", "connection", "show"], 15)
+    return [nm_split(l)[0] for l in out.splitlines()
+            if len(nm_split(l)) >= 2 and nm_split(l)[1] in ("802-3-ethernet", "802-11-wireless", "ethernet", "wifi")]
+
+
+def static_profile(name, c):
+    if c:
+        args = ["ipv4.method", "manual", "ipv4.addresses", f"{c['ip']}/{c['prefix']}", "ipv4.gateway", c["gw"],
+                "ipv4.dns", c.get("dns") or c["gw"], "ipv4.ignore-auto-dns", "yes"]
+    else:
+        args = ["ipv4.method", "auto", "ipv4.addresses", "", "ipv4.gateway", "", "ipv4.dns", "", "ipv4.ignore-auto-dns", "no"]
+    return run(["nmcli", "connection", "modify", name] + args, 20)[0] == 0
+
+
+def net_ok(gw):
+    """Når servern routern och internet? Används för att ångra en fast adress som inte fungerar."""
+    if shutil.which("ping") and run(["ping", "-c", "1", "-W", "2", gw], 6)[0] != 0:
+        return False
+    for host in (("1.1.1.1", 443), ("8.8.8.8", 53)):
+        try:
+            socket.create_connection(host, timeout=4).close()
+            return True
+        except OSError:
+            pass
+    return False
+
+
+_static_lock = threading.Lock()
+
+
+def static_switch(c, before):
+    """Körs i bakgrunden: byter adress, testar och ångrar om servern inte når ut."""
+    with _static_lock:
+        time.sleep(3)                       # låt svaret hinna fram till appen först
+        names = nm_profiles()
+        for n in names:
+            static_profile(n, c)
+        active = before.get("conn") if before else ""
+        if active:
+            run(["nmcli", "connection", "up", "id", active], 45)
+        if not c:
+            add_event("info", "Automatisk adress – routern väljer adressen", "")
+            return
+        for _ in range(6):
+            time.sleep(5)
+            if net_ok(c["gw"]):
+                add_event("info", f"Fast adress {c['ip']} används", "")
+                return
+        # fungerade inte: tillbaka till automatisk adress
+        for n in names:
+            static_profile(n, None)
+        if active:
+            run(["nmcli", "connection", "up", "id", active], 45)
+        try:
+            os.remove(STATIC_IP)
+        except OSError:
+            pass
+        add_event("warn", f"Fast adress {c['ip']} fungerade inte – servern är tillbaka på automatisk adress", "")
+
+
+def static_set(ip):
+    import ipaddress
+    if DRY:
+        return True, f"Servern byter till {ip}"
+    if not shutil.which("nmcli"):
+        return False, "Nätverket kan inte ställas in i den här versionen."
+    now_ = net_now()
+    if not now_ or not now_["ip"] or not now_["gw"]:
+        return False, "Servern är inte ansluten till nätverket just nu."
+    try:
+        want = ipaddress.ip_address(str(ip or "").strip())
+        net = ipaddress.ip_network(f"{now_['ip']}/{now_['prefix']}", strict=False)
+    except ValueError:
+        return False, "Skriv en adress som 192.168.0.53."
+    if want.version != 4 or want not in net or want in (net.network_address, net.broadcast_address) or str(want) == now_["gw"]:
+        return False, f"Adressen måste ligga i samma nät som routern ({net}) och inte vara routerns egen."
+    if str(want) != now_["ip"] and shutil.which("ping") and run(["ping", "-c", "1", "-W", "1", str(want)], 4)[0] == 0:
+        return False, f"{want} används redan av en annan enhet. Stäng av den eller välj en annan adress."
+    c = {"ip": str(want), "prefix": now_["prefix"], "gw": now_["gw"], "dns": now_["dns"] or now_["gw"]}
+    with open(STATIC_IP, "w") as f:
+        json.dump(c, f)
+    threading.Thread(target=static_switch, args=(c, now_), daemon=True).start()
+    return True, f"Servern byter till {want} om några sekunder. Fungerar nätet inte med den adressen ångras det av sig själv inom en minut."
+
+
+def static_off():
+    if DRY:
+        return True, "Automatisk adress"
+    try:
+        os.remove(STATIC_IP)
+    except OSError:
+        pass
+    threading.Thread(target=static_switch, args=(None, net_now()), daemon=True).start()
+    return True, "Routern väljer adressen igen om några sekunder."
+
+
+def static_keep():
+    """Nya anslutningar (ny kabel eller nytt wifi) får också den fasta adressen."""
+    c = static_conf()
+    if not c or _static_lock.locked():
+        return
+    rc, out = run(["nmcli", "-t", "-f", "NAME,TYPE", "connection", "show"], 15)
+    for line in out.splitlines():
+        f = nm_split(line)
+        if len(f) < 2 or f[1] not in ("802-3-ethernet", "802-11-wireless", "ethernet", "wifi"):
+            continue
+        rc, m = run(["nmcli", "-t", "-g", "ipv4.method,ipv4.addresses", "connection", "show", f[0]], 10)
+        rows = m.splitlines()
+        if not rows or rows[0].strip() != "manual" or (len(rows) > 1 and rows[1].strip() != f"{c['ip']}/{c['prefix']}"):
+            static_profile(f[0], c)
 
 
 def wifi_backup():
     """Wifi som reserv: med kabel i stängs wifi-anslutningen av, utan kabel kopplas wifi in igen.
     Annars syns servern två gånger i spelens LAN-lista (en gång per adress) och samma spel svarar på två adresser."""
     off_by_us = False
+    turn = 0
     while True:
         time.sleep(20)
         if DRY or not shutil.which("nmcli"):
             continue
+        turn += 1
+        if turn % 3 == 0:
+            try:
+                static_keep()
+            except Exception:
+                pass
         try:
             rc, out = run(["nmcli", "-t", "-f", "DEVICE,TYPE,STATE", "device"], 15)
             wifi, wifi_on, wired = "", False, False
@@ -1983,6 +2135,9 @@ def wifi_connect(ssid, pw):
         return False, "Det gick inte att ansluta: " + out.splitlines()[-1][:160] if out else "Det gick inte att ansluta."
     # anslut även efter omstart, och hellre kabeln när den sitter i
     run(["nmcli", "connection", "modify", ssid, "connection.autoconnect", "yes", "ipv4.route-metric", "600"], 15)
+    if static_conf():
+        static_profile(ssid, static_conf())
+        run(["nmcli", "connection", "up", "id", ssid], 45)
     add_event("wifi", f"Ansluten till wifi: {ssid}", "")
     return True, f"Ansluten till {ssid}"
 
@@ -1997,6 +2152,10 @@ def wifi_action(data):
             return True, "Glömd"
         rc, out = run(["nmcli", "connection", "delete", "id", name], 20)
         return (rc == 0), ("Glömd" if rc == 0 else out[-160:])
+    if a == "ip_static":
+        return static_set(data.get("ip"))
+    if a == "ip_auto":
+        return static_off()
     if a == "wifi_radio":
         on = bool(data.get("on"))
         if not DRY:
@@ -2816,9 +2975,9 @@ class H(BaseHTTPRequestHandler):
             if act == "power_limit":
                 ok, msg = power_set_limit(data.get("pct", 80))
                 return self.send(200 if ok else 400, {"message": msg, **({} if ok else {"error": msg})})
-            if act in ("wifi_connect", "wifi_forget", "wifi_radio"):
+            if act in ("wifi_connect", "wifi_forget", "wifi_radio", "ip_static", "ip_auto"):
                 if self.via_tunnel:
-                    return self.send(403, {"error": "Wifi ställs in hemma eller via Tailscale – annars kan du tappa kontakten med servern."})
+                    return self.send(403, {"error": "Wifi och adress ställs in hemma eller via Tailscale – annars kan du tappa kontakten med servern."})
                 ok, msg = wifi_action({**data, "action": act})
                 return self.send(200 if ok else 400, {"message": msg, **({} if ok else {"error": msg}), "wifi": wifi_status()})
             if act == "smb_set":        # Windows-delning: på/av, vad som delas och lösenordet

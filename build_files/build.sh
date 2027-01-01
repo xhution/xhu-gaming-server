@@ -8,7 +8,7 @@ dnf5 install -y avahi nss-mdns firewalld lm_sensors smartmontools python3 hostna
 
 # Trådlöst nätverk: NetworkManager med wifi och firmware för vanliga wifi-kort
 # (MSI GT72 har ett Killer/Qualcomm Atheros-kort som behöver ath10k-firmware)
-dnf5 install -y NetworkManager NetworkManager-wifi wpa_supplicant iw
+dnf5 install -y NetworkManager NetworkManager-wifi wpa_supplicant iw iputils
 for p in atheros-firmware iwlwifi-mvm-firmware iwlwifi-dvm-firmware realtek-firmware brcmfmac-firmware mt7xxx-firmware; do
   dnf5 install -y "$p" || echo "VARNING: $p saknas"
 done

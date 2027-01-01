@@ -809,6 +809,28 @@ function renderWifi(j, scanned) {
     }
     box.append(it);
   }
+  // fast adress: samma adress på kabel och wifi, så att servern alltid nås på samma ställe hemma
+  box.append(el('div', 'lbl', 'SERVERNS ADRESS'));
+  const ad = el('div', 'item'); const al = el('div');
+  al.append(el('b', null, j.static ? `Fast adress: ${j.static.ip}` : `Automatisk: ${j.addr || '–'}`),
+    el('div', 'muted', j.static ? 'Samma adress på kabel och wifi.' : 'Routern väljer adressen och den kan ändras, till exempel när kabeln sätts i.'));
+  ad.append(al); box.append(ad);
+  const f2 = el('div', 'form'); const ipIn = el('input'); ipIn.inputMode = 'decimal'; ipIn.autocomplete = 'off';
+  ipIn.value = (j.static && j.static.ip) || '192.168.0.53'; ipIn.placeholder = '192.168.0.53';
+  const b2 = el('div', 'btns'); const use = el('button', 'lime', j.static ? 'Byt fast adress' : 'Använd fast adress'); b2.append(use);
+  use.addEventListener('click', () => {
+    const ip = ipIn.value.trim();
+    if (!confirm(`Servern byter till ${ip}. Anslutningen bryts några sekunder, sedan når du servern på http://${ip}:8484. Fungerar det inte ångras bytet av sig själv inom en minut.`)) return;
+    wifiAct({ action: 'ip_static', ip }, `Byter till ${ip} …`).then(() => { setTimeout(() => { if (location.hostname !== ip && /^\d+\.\d+\.\d+\.\d+$/.test(location.hostname)) location.href = `${location.protocol}//${ip}:${location.port}${location.pathname}`; }, 9000); });
+  });
+  if (j.static) {
+    const au = el('button', null, 'Automatisk adress');
+    au.addEventListener('click', () => { if (confirm('Låta routern välja adressen igen? Den kan då ändras.')) wifiAct({ action: 'ip_auto' }, 'Byter till automatisk adress …'); });
+    b2.append(au);
+  }
+  ipIn.addEventListener('focus', () => { wifiForm = true; }); ipIn.addEventListener('blur', () => { setTimeout(() => { wifiForm = false; }, 500); });
+  f2.append(ipIn, b2); box.append(f2);
+  box.append(el('p', 'muted', 'Tips: reservera samma adress i routern också, så att ingen annan enhet kan få den.'));
   const saved = (j.saved || []).filter((s) => !s.active);
   if (saved.length) {
     box.append(el('div', 'lbl', 'SPARADE NÄTVERK'));
